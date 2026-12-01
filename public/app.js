@@ -14,7 +14,7 @@ const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { retur
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } };
 
 const DEF = { id: "settings", type: "settings", tzOff: -new Date().getTimezoneOffset(), alldayAt: "09:00",
-  defOff: 0, defCh: ["push"], digestAt: "08:30", digestCh: ["push"], sound: true, theme: "auto", tap: { label: "", value: 0 },
+  defOff: 0, defCh: ["push"], digestAt: "08:30", digestCh: ["push"], sound: true, haptic: true, bg: "", theme: "auto", tap: { label: "", value: 0 },
   dayStart: "08:00", dayEnd: "00:00", chime: 10, waterGoal: 2500, sleepGoal: 480, stepGoal: 8000, wUnit: "kg", wGoal: 0, waterRem: { on: false, from: "09:00", to: "21:00", every: 120, ch: ["push"] } };
 const CHS = [["push", "🔔 Push"], ["alarm", "⏰ Alarm"], ["tg", "✈️ Telegram"], ["email", "✉️ Email"]];
 const PRE = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
@@ -93,6 +93,8 @@ const ICON = {
   cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   habits: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0114-5l2 2M20 4v5h-5M20 12a8 8 0 01-14 5l-2-2M4 20v-5h5"/></svg>',
   body: '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.5-8.500-9A4.500 4.500 0 0112 6.500 4.500 4.500 0 0120.500 11C19 15.500 12 20 12 20z"/></svg>',
+  wins: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+  line: '<svg viewBox="0 0 24 24"><path d="M12 3v18M12 7h6M12 12H6M12 17h6"/><circle cx="12" cy="7" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="17" r="1.2"/></svg>',
   focus: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h.1a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v.1a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
 };
@@ -176,6 +178,7 @@ function game() {
     for (let g = 0; k <= t && g < 6000; k = addDays(k, 1), g++) {
       if (active.has(k)) { streak++; if (streak % 7 === 0) freezes = Math.min(2, freezes + 1); }
       else if (k === t) { /* today still open */ }
+      else if (set().rest && set().rest[k]) { /* a rest day: the streak neither grows nor breaks */ }
       else if (freezes > 0 && streak > 0) { freezes--; frozen.add(k); }
       else streak = 0;
       best = Math.max(best, streak);
@@ -318,6 +321,14 @@ function toggleTask(id, el) {
     extra = " You guessed " + dur(it.est) + " and tracked " + dur(actual) + ".";
   }
   if (nw.id === id) { nw = { id: "", why: "" }; saveNw(); }
+  const endT = startToday() + DAY, left = items().filter((x) => x.kind === "task" && !x.done && x.id !== id && x.at != null && x.at < endT && !x.shelf).length;
+  const quickLeft = items().filter((x) => x.kind === "task" && !x.done && x.id !== id && (x.energy === "low" || (x.est && x.est <= 15))).length, wasQuick = it.energy === "low" || (it.est && it.est <= 15);
+  if (!left && (it.at != null && it.at < endT)) {
+    setTimeout(() => { confetti(el, 60); beep([523, 659, 784, 1047]); buzz([30, 40, 30, 40, 60]); }, 250);
+    toast("Day cleared. Everything due today is done 🎉", () => { put(prev); del(l.id); if (hid) del(hid); });
+    return;
+  }
+  if (wasQuick && !quickLeft) { setTimeout(() => confetti(el, 40), 200); toast("Last quick win done. Nice momentum ⚡", () => { put(prev); del(l.id); if (hid) del(hid); }); return; }
   toast((l.shelf ? "Finally done. +" : l.late ? "Done. Late still counts. +" : "Done. +") + l.xp + " XP" + (l.shelf ? " (" + l.shelf + " for the wait)." : ".") + extra, () => { put(prev); del(l.id); if (hid) del(hid); });
 }
 // Undo today's completion. A repeating task goes back to the date it had before it was ticked.
@@ -563,9 +574,18 @@ function waterRemHtml() {
 // ================= views =================
 const ui = { tab: "today", filter: "inbox", q: "", month: today().slice(0, 7), sel: today(), calMode: "month", showDone: false,
   hcal: "all", hmonth: today().slice(0, 7), hSort: lsGet("onward.hsort") === "tag" ? "tag" : "manual", hFilter: "", selecting: false, selected: {}, collapsed: {}, foRef: "" };
-const TABS = [["today", "Today"], ["tasks", "Tasks"], ["cal", "Calendar"], ["habits", "Habits"], ["body", "Body"], ["focus", "Now"]];
+const TABS = [["today", "Today"], ["tasks", "Tasks"], ["wins", "Quick wins", "Wins"], ["line", "Timeline", "Day"], ["cal", "Calendar", "Cal"], ["habits", "Habits"], ["body", "Body"], ["focus", "Now"]];
 
+const taskCol = (it) => { const L = listOf(it); return L ? L.color : /^#[0-9a-f]{6}$/i.test(it.color || "") ? it.color : cssHex("--accent", "#12594F"); };
 const listOf = (it) => (it.list && db.recs[it.list] && !db.recs[it.list].del ? db.recs[it.list] : null);
+// Task icon on the left (tapping the row opens the details) and a separate tick circle at the right end.
+function taskIcon(it, cls) {
+  const col = taskCol(it);
+  return '<span class="' + cls + '" style="--hc:' + esc(col) + '">' + (it.icon ? iconHtml(it.icon, 1) : "") + "</span>";
+}
+function taskTick(it, cls) {
+  return '<button class="' + cls + '" style="--hc:' + esc(taskCol(it)) + ";--ik:" + inkOn(taskCol(it)) + '" data-a="toggle" data-id="' + it.id + '" aria-pressed="' + !!it.done + '" aria-label="' + (it.done ? "Mark not done: " : "Mark done: ") + esc(it.title) + '"></button>';
+}
 function row(it, opt = {}) {
   const o = O(), now = Date.now(), at = opt.occ != null ? opt.occ : it.at, meta = [], L = listOf(it);
   const late = it.kind === "task" && !it.done && at != null && at < (it.allDay ? startToday() : now);
@@ -578,13 +598,14 @@ function row(it, opt = {}) {
   if (L && !opt.noList) meta.push('<span class="ldot" style="background:' + esc(L.color) + '"></span>' + esc(L.name));
   if (it.subs && it.subs.length) meta.push(it.subs.filter((s) => s.d).length + "/" + it.subs.length);
   if (it.est) meta.push("⏱ " + dur(it.est));
+  if (it.kind === "task" && it.pri) meta.push('<span class="pri p' + it.pri + '">' + ["", "Low", "Medium", "High"][it.pri] + " priority</span>");
   for (const t of it.tags || []) meta.push('<span class="tag">#' + esc(t) + "</span>");
   const lead = it.kind === "event"
-    ? '<span class="evbar" style="background:' + esc(L ? L.color : "") + '"></span>'
-    : '<button class="chk p' + (it.pri || 0) + '" data-a="toggle" data-id="' + it.id + '" aria-pressed="' + !!it.done + '" aria-label="' + (it.done ? "Mark not done: " : "Mark done: ") + esc(it.title) + '"></button>';
+    ? '<span class="evbar" style="background:' + esc(taskCol(it)) + '"></span>'
+    : taskIcon(it, "tico");
   return '<div class="row' + (it.kind === "task" && !opt.ghost ? " task" : "") + (it.done ? " done" : "") + (opt.ghost ? " ghost" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0">' + lead +
-    '<div class="rt"><div class="ti">' + iconHtml(it.icon) + esc(it.title) + "</div>" + (it.step && !it.done ? '<div class="st">→ ' + esc(it.step) + "</div>" : "") +
-    (meta.length ? '<div class="me">' + meta.join(" · ") + "</div>" : "") + "</div></div>";
+    '<div class="rt"><div class="ti">' + esc(it.title) + "</div>" + (it.step && !it.done ? '<div class="st">→ ' + esc(it.step) + "</div>" : "") +
+    (meta.length ? '<div class="me">' + meta.join(" · ") + "</div>" : "") + "</div>" + (it.kind === "task" && !opt.ghost ? taskTick(it, "tick") : "") + "</div>";
 }
 const quickAdd = (ph) => '<div class="card qa"><input id="qa" type="text" list="names" enterkeyhint="done" autocomplete="off" placeholder="' + esc(ph) +
   '" aria-label="Quick add"><button data-a="qaAdd" aria-label="Add">+</button></div><div class="qap" id="qap"></div>';
@@ -610,27 +631,56 @@ function habitList(hs, m = {}) {
 const byAt = (a, b) => (a.at == null) - (b.at == null) || a.at - b.at || (b.pri || 0) - (a.pri || 0);
 
 // A day laid out by the clock: timed tasks and events as blocks sized by how long they take.
-function timeline(list, k) {
-  const o = O(), PX = 0.9, ev = [];
+const real = (it) => (it.kind === "event" ? it.dur || 60 : it.est || 0);
+function timeline(list, k, force) {
+  const o = O(), PX = 1.15, ev = [];
   for (const x of list) {
     if (x.it.allDay) continue;
-    const d = loc(x.occ, o), m = d.getUTCHours() * 60 + d.getUTCMinutes(), len = Math.max(20, Math.min(x.it.kind === "event" ? x.it.dur || 60 : x.it.est || 30, 1440 - m));
+    const d = loc(x.occ, o), m = d.getUTCHours() * 60 + d.getUTCMinutes(), len = Math.max(38, Math.min(x.it.kind === "event" ? x.it.dur || 60 : x.it.est || 30, 1440 - m));
     ev.push({ x, m, len });
   }
-  if (!ev.length) return "";
+  if (!ev.length && !force) return "";
   ev.sort((a, b) => a.m - b.m);
   const ends = [];
   for (const e of ev) { let l = ends.findIndex((t) => t <= e.m); if (l < 0) l = ends.length; ends[l] = e.m + e.len; e.lane = l; }
   const lanes = ends.length, nd = loc(Date.now(), o), nowM = k === today() ? nd.getUTCHours() * 60 + nd.getUTCMinutes() : -1;
-  const lo = Math.floor(Math.min(...ev.map((e) => e.m)) / 60) * 60, hi = Math.max(lo + 120, Math.ceil(Math.max(...ev.map((e) => e.m + e.len)) / 60) * 60);
-  let h = '<div class="tl" style="height:' + Math.round((hi - lo) * PX) + 'px">';
+  let lo = Math.floor(Math.min(...ev.map((e) => e.m)) / 60) * 60, hi = Math.max(lo + 120, Math.ceil(Math.max(...ev.map((e) => e.m + e.len)) / 60) * 60);
+  if (force) { lo = Math.min(ev.length ? lo : 480, 480); hi = Math.max(ev.length ? hi : 1200, 1200); }
+  let h = '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
   for (let m = lo; m <= hi; m += 60) h += '<span class="tlh" style="top:' + Math.round((m - lo) * PX) + 'px">' + ((m / 60) % 12 || 12) + (m / 60 < 12 || m / 60 === 24 ? " AM" : " PM") + "</span>";
   for (const e of ev) {
-    const it = e.x.it, L = listOf(it), col = L ? L.color : cssHex("--accent", "#12594F"), t = fmtTime(e.x.occ, o);
-    h += '<div class="tlb' + (it.done ? " done" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0" style="top:' + Math.round((e.m - lo) * PX) + "px;height:" + Math.max(26, Math.round(e.len * PX) - 2) + "px;left:" + (100 * e.lane) / lanes + "%;width:calc(" + 100 / lanes + "% - 4px);--c:" + esc(col) + '"><b>' + iconHtml(it.icon) + esc(it.title) + "</b><span>" + t + " · " + dur(e.len) + "</span></div>";
+    const it = e.x.it, col = taskCol(it), t = fmtTime(e.x.occ, o);
+    h += '<div class="tlb' + (it.done ? " done" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0" style="top:' + Math.round((e.m - lo) * PX) + "px;height:" + Math.max(26, Math.round(e.len * PX) - 2) + "px;left:" + (100 * e.lane) / lanes + "%;width:calc(" + 100 / lanes + "% - 4px);--c:" + esc(col) + '">' + (it.icon ? '<span class="tlk ev">' + iconHtml(it.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(it.title) + "</b><span>" + t + (real(it) ? " · " + dur(real(it)) : "") + "</span></div>" + (it.kind === "task" ? taskTick(it, "tick sm") : "") + '<i class="tlr" data-id="' + it.id + '" aria-hidden="true"></i></div>';
   }
   if (nowM >= lo && nowM <= hi) h += '<div class="tlnow" style="top:' + Math.round((nowM - lo) * PX) + 'px"></div>';
   return h + "</div>";
+}
+// Sunday and Monday: a look back at the last seven days. Shown once, then dismissed.
+function recapCard() {
+  const o = O(), t = today(), wd = loc(Date.now(), o).getUTCDay();
+  if (wd !== 0 && wd !== 1) return "";
+  const wk = wd === 0 ? t : addDays(t, -1);
+  if (set().recapSeen === wk) return "";
+  const days = Array.from({ length: 7 }, (_, i) => addDays(t, i - 7)), per = {};
+  for (const d of days) per[d] = 0;
+  let tasks = 0, xp = 0, checks = 0;
+  for (const l of logs()) { const k = dayKey(l.at, o); if (per[k] !== undefined) { xp += l.xp || 0; if (l.k === "task") { tasks++; per[k]++; } } }
+  for (const h of habits()) for (const d of days) checks += (h.done || {})[d] || 0;
+  if (!tasks && !checks) return "";
+  const mx = Math.max(1, ...days.map((d) => per[d])), best = days.reduce((a, d) => (per[d] > per[a] ? d : a), days[0]), g = game();
+  return '<div class="card recap"><h3>Your week</h3><div class="rstats"><div><b>' + tasks + "</b><span>tasks done</span></div><div><b>" + checks + "</b><span>habit check-ins</span></div><div><b>" + xp + "</b><span>XP</span></div></div>" +
+    '<div class="rbars" aria-hidden="true">' + days.map((d) => '<i style="height:' + Math.max(6, Math.round((per[d] / mx) * 100)) + '%"' + (d === best && per[d] ? ' class="top"' : "") + "><em>" + "SMTWTFS"[new Date(d + "T00:00:00Z").getUTCDay()] + "</em></i>").join("") + "</div>" +
+    '<p class="hint">' + (per[best] ? "Best day: " + WD[new Date(best + "T00:00:00Z").getUTCDay()] + " with " + per[best] + (per[best] === 1 ? " task." : " tasks.") + " " : "") + (g.streak > 1 ? "Streak: " + g.streak + " days." : "A new week is a clean page.") + '</p>' +
+    '<button class="btn ghost sm" data-a="recapSeen" data-v="' + wk + '">Got it</button></div>';
+}
+// Mornings: choose up to three things that would make today a good day.
+function planCard(c) {
+  const t = today(), hr = loc(Date.now(), O()).getUTCHours();
+  if (set().planDay === t || hr >= 12 || !c.length) return "";
+  const pk = ui.planPick || {}, n = Object.keys(pk).filter((k) => pk[k]).length;
+  return '<div class="card plan"><h3>Plan your day</h3><p class="hint">Pick up to three things that would make today a good one.</p><div class="planopts">' +
+    c.slice(0, 12).map((i) => '<button class="planopt" data-a="planPick" data-id="' + i.id + '" aria-pressed="' + !!pk[i.id] + '">' + taskIcon(i, "tico sm") + "<span>" + esc(i.title) + "</span></button>").join("") + "</div>" +
+    '<div class="acts"><button class="btn sm" data-a="planSet"' + (n ? "" : " disabled") + ">Set my " + (n || "three") + '</button><button class="btn ghost sm" data-a="planSkip">Not today</button></div></div>';
 }
 function vToday() {
   const o = O(), t = today(), start = startToday(), end = start + DAY, its = items();
@@ -649,7 +699,13 @@ function vToday() {
   const tDone = done.filter((l) => l.k === "task").length, tLeft = late.length + cur.filter((x) => x.it.kind === "task").length, tot = tDone + tLeft + hs.length, got = tDone + hd, pct = tot ? Math.round((100 * got) / tot) : 0;
   const msg = !tot ? ["A clear day ✨", "Add one small thing, or just enjoy it."] : got === 0 ? ["Fresh day 🌱", tot + (tot === 1 ? " thing" : " things") + " on the list. One small start is enough."] : got >= tot ? ["All done today 🎉", "You earned the rest of the day."] : pct >= 50 ? ["Over halfway 🚀", got + " of " + tot + " done. Keep going."] : ["Good start 💪", got + " of " + tot + " done."];
   const hero = '<div class="card hero"><svg viewBox="0 0 64 64" role="img" aria-label="' + pct + ' percent done today"><circle class="rbg" cx="32" cy="32" r="26"/><circle class="rfg" cx="32" cy="32" r="26" stroke-dasharray="163.4" stroke-dashoffset="' + (163.4 * (1 - pct / 100)).toFixed(1) + '"/><text class="rt" x="32" y="37" text-anchor="middle">' + pct + "%</text></svg><div><b>" + msg[0] + "</b><span>" + esc(msg[1]) + "</span></div></div>";
+  const planned = its.filter((i) => i.kind === "task" && i.plan === t), isRest = !!(set().rest && set().rest[t]);
+  const lateV = late.filter((i) => i.plan !== t), curV = cur.filter((x) => x.it.plan !== t);
   let h = '<div class="dayleft"><span id="dayLab">' + esc(dl.label) + '</span><div class="bar"><i id="dayFill" style="width:' + dl.pct + '%"></i></div></div>' + hero + quickAdd("Add anything… try “call mom tomorrow 5pm”");
+  if (isRest) h += '<div class="card restc"><b>Rest day</b><span>Your streak is safe today. Do something small only if you want to.</span><button class="link" data-a="rest">Undo</button></div>';
+  h += recapCard();
+  h += planCard([...late, ...cur.filter((x) => x.it.kind === "task").map((x) => x.it)].filter((i, n, a) => a.indexOf(i) === n && i.plan !== t));
+  if (planned.length) h += '<div class="sec">Your 3 <span class="n">' + planned.filter((i) => i.done).length + "/" + planned.length + '</span><button data-a="tab" data-v="line">Put on timeline</button></div><div class="card list">' + planned.sort((a, b) => !!a.done - !!b.done || byAt(a, b)).map((i) => row(i)).join("") + "</div>";
   if (q.picks.length) {
     const st = q.picks.map(questState), n = st.filter((s) => s.ok).length;
     h += '<div class="card quests"><h3>🎯 Today’s quests <span>' + n + "/" + q.picks.length + ' · +15 XP each</span><button class="qshuf" data-a="questShuffle" aria-label="Swap the unfinished quests for different ones">↻</button></h3>' +
@@ -661,11 +717,9 @@ function vToday() {
   if (so) h += '<div class="card shelfc"><p class="eyebrow">Meaning to · ' + waited(so.it) + '</p><h3>' + esc(so.it.title) + "</h3>" + (so.ask
     ? '<p class="hint">Still want this? Dropping it is a decision, not a failure.</p><div class="acts"><button class="btn sm" data-a="shKeep" data-id="' + so.it.id + '">Keep</button><button class="btn ghost sm" data-a="shSmall" data-id="' + so.it.id + '">Make it smaller</button><button class="btn ghost sm" data-a="shDrop" data-id="' + so.it.id + '">Drop</button></div>'
     : '<p class="hint">Want to do this one today? No is a fine answer.</p><div class="acts"><button class="btn sm" data-a="shToday" data-id="' + so.it.id + '">Today</button><button class="btn ghost sm" data-a="shNo" data-id="' + so.it.id + '">Not today</button><button class="btn ghost sm" data-a="shDrop" data-id="' + so.it.id + '">Let it go</button></div>') + "</div>";
-  if (late.length) h += '<div class="sec">Carried over <span class="n">' + late.length + '</span><button data-a="lateToday">Move all to today</button></div><div class="card list">' + late.map((i) => row(i)).join("") + "</div>";
-  const tl = timeline(cur, t);
-  if (tl) h += '<div class="sec">Timeline</div><div class="card tlc">' + tl + "</div>";
-  h += '<div class="sec">Today <span class="n">' + (cur.length || "") + "</span></div>";
-  h += cur.length ? '<div class="card list">' + cur.map((x) => row(x.it, { occ: x.occ, timeOnly: true })).join("") + "</div>"
+  if (lateV.length) h += '<div class="sec">Carried over <span class="n">' + lateV.length + '</span><button data-a="lateToday">Move all to today</button></div><div class="card list">' + lateV.map((i) => row(i)).join("") + "</div>";
+  h += '<div class="sec">Today <span class="n">' + (curV.length || "") + "</span></div>";
+  h += curV.length ? '<div class="card list">' + curV.map((x) => row(x.it, { occ: x.occ, timeOnly: true })).join("") + "</div>"
     : '<div class="card empty">' + (late.length || done.length ? "✨ Nothing else scheduled today." : "🌿 A clear day. Add one small thing above, or let me pick.") + "</div>";
   if (hs.length) h += '<div class="sec">Habits <span class="n">' + hd + "/" + hs.length + '</span></div><div class="card list">' + habitList(hs) + "</div>";
   if (done.length) {
@@ -673,6 +727,7 @@ function vToday() {
     h += '<div class="sec">Done today <span class="n">' + done.length + " · +" + xp + ' XP</span><button data-a="toggleDone">' + (ui.showDone ? "Hide" : "Show") + "</button></div>";
     if (ui.showDone) h += '<div class="card list">' + done.map((l) => '<div class="row done"><span class="chk" aria-pressed="true"></span><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + fmtTime(l.at, o) + " · +" + (l.xp || 0) + " XP</div></div></div>").join("") + "</div>";
   }
+  if (!isRest) h += '<p class="hint restl"><button class="link" data-a="rest">Take a rest day</button> Keeps your streak safe. Two a week.</p>';
   h += bodyToday();
   const sunday = loc(Date.now(), o).getUTCDay() === 0, reviewed = !!db.recs["wr-" + weekStart(0)];
   h += '<button class="btn ' + (sunday && !reviewed ? "soft" : "ghost") + ' pick" data-a="review">📋 ' + (sunday && !reviewed ? "It’s Sunday. Do your weekly review" : "Weekly review") + "</button>";
@@ -727,6 +782,33 @@ function vTasks() {
   return h;
 }
 
+// Quick wins: low-energy tasks and anything that takes 15 minutes or less, in a tab of their own.
+function vWins() {
+  const o = O(), arr = items().filter((i) => i.kind === "task" && !i.done && (i.energy === "low" || (i.est && i.est <= 15))).sort(byAt);
+  const gone = logs().filter((l) => l.k === "task" && dayKey(l.at, o) === today()).length;
+  let h = '<div class="card hero wins"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="rbg" cx="32" cy="32" r="26"/><path class="bolt" d="M35 14L22 34h9l-2 16 13-20h-9l2-16z"/></svg><div><b>Quick wins</b><span>Low-energy tasks, or ones that take 15 minutes or less. Tick one off to get moving.</span></div></div>';
+  if (!arr.length) return h + '<div class="card empty" style="margin-top:14px">Nothing here yet. Give a task “Takes about 15 min” or set its energy to low and it shows up here.</div>';
+  return h + '<div class="sec">Ready now <span class="n">' + arr.length + (gone ? " · " + gone + " done today" : "") + '</span></div><div class="card list">' + arr.map((i) => row(i)).join("") + "</div>";
+}
+// One day by the clock, with a week strip on top, in the style of a day planner.
+function vLine() {
+  const o = O(), t = today(), k = ui.lday || t, from = keyTs(k, o), to = from + DAY, list = dayMap(from, to)[k] || [];
+  const wd = loc(from, o).getUTCDay(), w0 = from - wd * DAY, L = "SMTWTFS", cnt = (dk) => 0;
+  const strip = Array.from({ length: 7 }, (_, i) => {
+    const ts = w0 + i * DAY + 12 * 3600000, dk = dayKey(ts, o), d = loc(ts, o);
+    return '<button class="wk' + (dk === t ? " today" : "") + '" data-a="lineDay" data-v="' + dk + '" aria-pressed="' + (dk === k) + '" aria-label="' + fmtDay(ts, o, Date.now()) + '"><i>' + L[d.getUTCDay()] + "</i><b>" + d.getUTCDate() + "</b></button>";
+  }).join("");
+  const timed = list.filter((x) => !x.it.allDay), allDay = list.filter((x) => x.it.allDay), tasks = list.filter((x) => x.it.kind === "task"), dn = tasks.filter((x) => x.it.done).length;
+  let h = '<div class="lhead"><button class="ib" data-a="lineDay" data-v="' + dayKey(from - 12 * 3600000, o) + '" aria-label="Previous day">‹</button><div><b>' + (k === t ? "Today" : fmtDay(from + 12 * 3600000, o, Date.now())) + "</b><span>" +
+    (tasks.length ? dn + " of " + tasks.length + " tasks done" : list.length ? list.length + " on the plan" : "Nothing planned") + '</span></div>' + (k !== t ? '<button class="btn ghost sm" data-a="lineDay" data-v="' + t + '">Today</button>' : "") +
+    '<button class="ib" data-a="lineDay" data-v="' + dayKey(to + 12 * 3600000, o) + '" aria-label="Next day">›</button></div><div class="wkstrip">' + strip + "</div>";
+  if (allDay.length) h += '<div class="sec">All day <span class="n">' + allDay.length + '</span></div><div class="card list">' + allDay.map((x) => row(x.it, { occ: x.occ, timeOnly: true, ghost: x.ghost })).join("") + "</div>";
+  const tl = timeline(timed, k, true);
+  const tray = tasks.filter((x) => !x.it.done && x.it.allDay).map((x) => x.it).concat(k >= t ? items().filter((i) => i.kind === "task" && !i.done && i.at == null && !i.shelf).slice(0, 8) : []);
+  h += tray.length ? '<div class="sec">Drag onto the day <span class="n">' + tray.length + '</span></div><div class="tray">' + tray.map((i) => '<span class="trc" data-id="' + i.id + '" style="--hc:' + esc(taskCol(i)) + '">' + (i.icon ? iconHtml(i.icon, 1) : "") + esc(i.title) + "</span>").join("") + "</div>" : "";
+  h += tl ? '<div class="sec">Schedule</div><div class="card tlc">' + tl + "</div>" : '<div class="card empty" style="margin-top:14px">' + "" + "</div>";
+  return h;
+}
 function dayMap(from, to) {
   const o = O(), map = {};
   for (const it of items()) {
@@ -1140,7 +1222,8 @@ function vFocus() {
 // ---------- shell ----------
 function drawTop() {
   const g = game(), o = O(), d = loc(Date.now(), o);
-  const hr = d.getUTCHours(), greet = hr < 5 ? "🌙 Up late" : hr < 12 ? "☀️ Good morning" : hr < 17 ? "🌤️ Good afternoon" : hr < 21 ? "🌇 Good evening" : "🌙 Good night";
+  const hr = d.getUTCHours(), pk = d.getUTCDate() % 3, pick = (a) => a[pk];
+  const greet = hr < 5 ? pick(["🌙 Up late", "🌙 Night owl hours", "🌙 Still going"]) : hr < 12 ? pick(["☀️ Good morning", "☀️ Fresh start", "☀️ Morning"]) : hr < 17 ? pick(["🌤️ Good afternoon", "🌤️ Afternoon push", "🌤️ Keep it rolling"]) : hr < 21 ? pick(["🌇 Good evening", "🌇 Winding down", "🌇 Evening"]) : pick(["🌙 Good night", "🌙 Almost done for today", "🌙 Rest soon"]);
   const title = ui.tab === "today" ? WD[d.getUTCDay()] + " " + d.getUTCDate() + " " + MO[d.getUTCMonth()] : TABS.find((t) => t[0] === ui.tab)[1];
   const tmr = running() && ui.tab !== "focus" ? '<button class="hdt" id="hdt" data-a="tab" data-v="focus" aria-label="Go to the running timer">⏱ ' + foShown() + "</button>" : "";
   $("#top").innerHTML = '<div class="grow"><h1>' + title + '</h1><div class="sub">' + (tmr || greet + " · " + TITLES[Math.min(g.L, TITLES.length) - 1]) + "</div></div>" +
@@ -1157,15 +1240,30 @@ function pastNames() {
   }
   return out;
 }
+// In the Android app, a summary of today is handed to the home-screen widget.
+let wgT = 0;
+function pushWidget() {
+  const W = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.OnwardWidget;
+  if (!W) return;
+  clearTimeout(wgT);
+  wgT = setTimeout(() => {
+    try {
+      const o = O(), end = startToday() + DAY, left = items().filter((i) => i.kind === "task" && !i.done && !i.shelf && i.at != null && i.at < end).sort(byAt);
+      const dn = logs().filter((l) => l.k === "task" && dayKey(l.at, o) === today()).length;
+      W.set({ json: JSON.stringify({ done: dn, total: dn + left.length, tasks: left.slice(0, 5).map((i) => i.title) }) }).catch(() => {});
+    } catch (e) {}
+  }, 500);
+}
 function render() {
-  if (drag) { drag.stale = true; return; }
+  if (drag || tld) { (drag || tld).stale = true; return; }
+  pushWidget();
   $("#names").innerHTML = pastNames().map((n) => '<option value="' + esc(n) + '">').join("");
   const main = $("#main"), a = document.activeElement, keep = a && a.id && main.contains(a) ? { id: a.id, v: a.value, s: a.selectionStart } : null, y = main.scrollTop;
   const drafts = {};
   for (const el of $$("input[id], textarea[id], select[id], button[data-pk][id]", main)) if (el.type !== "search" && el.value !== "") drafts[el.id] = el.value;
-  $("#nav").innerHTML = '<div class="brand">Onward</div>' + TABS.map(([k, l]) => '<button data-a="tab" data-v="' + k + '"' + (ui.tab === k ? ' aria-current="page"' : "") + ">" + ICON[k] + "<span>" + l + "</span></button>").join("");
+  $("#nav").innerHTML = '<div class="brand">Onward</div>' + TABS.map(([k, l, sh]) => '<button data-a="tab" data-v="' + k + '"' + (ui.tab === k ? ' aria-current="page"' : "") + ">" + ICON[k] + (sh ? '<span class="lg">' + l + '</span><span class="sh">' + sh + "</span>" : "<span>" + l + "</span>") + "</button>").join("");
   drawTop();
-  main.innerHTML = { today: vToday, tasks: vTasks, cal: vCal, habits: vHabits, body: vBody, focus: vFocus }[ui.tab]();
+  main.innerHTML = { today: vToday, tasks: vTasks, wins: vWins, line: vLine, cal: vCal, habits: vHabits, body: vBody, focus: vFocus }[ui.tab]();
   main.scrollTop = y;
   for (const id in drafts) { const el = document.getElementById(id); if (el && main.contains(el)) { el.value = drafts[id]; if (el.dataset.pk) pkLabel(el); } }
   if ($("#qa") && $("#qa").value) $("#qap").textContent = quickPreview($("#qa").value);
@@ -1426,6 +1524,8 @@ function edBody() {
     (it.rem.some((r) => r.at == null) && !ed.dk ? '<p class="hint" style="margin-top:6px">Pick a date above, or these reminders have nothing to count from.</p>' : "") +
     warn([...new Set(it.rem.flatMap((r) => r.ch))]) + "</div>" +
     (ev ? "" : '<div class="f"><label>If I ignore it</label><select class="in" data-f="nag" aria-label="Keep nudging">' + opts([[0, "Remind once"], [5, "Nudge every 5 min until done (up to 5 times)"], [10, "Nudge every 10 min until done (up to 5 times)"], [30, "Nudge every 30 min until done (up to 5 times)"]], it.nag || 0) + "</select></div>") +
+    '<div class="f"><span class="lab">Colour</span>' + (listOf(it) ? '<p class="hint" style="margin:0"><i class="ldot" style="background:' + esc(listOf(it).color) + '"></i>Follows the list colour. Choose Inbox to pick your own.</p>' :
+      '<div class="sw">' + COLORS.map((c) => '<button data-a="edColor" data-v="' + c + '" style="background:' + c + '" aria-pressed="' + (c.toLowerCase() === String(it.color || "").toLowerCase()) + '" aria-label="Colour ' + c + '"></button>').join("") + '</div><label class="custom"><input type="color" data-c="edColor" value="' + (/^#[0-9a-f]{6}$/i.test(it.color || "") ? it.color : "#71C0B6") + '" aria-label="Custom colour"><span class="hint">or pick your own</span></label>' + (it.color ? '<button class="btn ghost sm" data-a="edColorOff">Use default</button>' : "")) + "</div>" +
     '<div class="f"><span class="lab">List</span><select class="in" data-f="list" data-c="edList" aria-label="List">' + opts([["", "Inbox"]].concat(lists().map((l) => [l.id, l.name]), [["__new", "+ New list…"]]), ed.newList ? "__new" : it.list) + "</select></div>" +
     (ed.newList ? '<div class="r2" style="margin-top:8px"><input class="in" id="edNewList" type="text" autocomplete="off" placeholder="Name of the new list" aria-label="Name of the new list"><button class="btn" style="flex:none" data-a="edListAdd">Create</button></div>' : "") +
     (ev ? "" : '<div class="f"><label>Priority</label><div class="chips">' + ["None", "Low", "Medium", "High"].map((l, i) => chipBtn("edPri", i, l, (it.pri || 0) === i)).join("") + "</div></div>" +
@@ -1435,6 +1535,7 @@ function edBody() {
       '<div class="sub"><input class="in" type="text" id="subNew" data-f="subNew" placeholder="Add a step, then press Enter" aria-label="New subtask"><button class="btn soft sm" data-a="subAdd">Add</button></div>' +
       '<button class="btn ghost sm" data-a="edAi">✨ Suggest steps</button><div class="msg" id="edAiMsg"></div></div>') +
     (!ev && (it.left || it.spent) ? '<div class="f"><label>Where I left off</label><input class="in" data-f="left" value="' + esc(it.left || "") + '" aria-label="Where I left off">' + "</div>" : "") +
+    (!ev && !ed.isNew ? '<button class="btn soft" style="width:100%;margin-top:6px" data-a="edNow">▶ Work on this now (timer)</button>' : "") +
     (!ev && !ed.isNew ? '<div class="f"><label>Add time I focused</label><div class="chips">' + [15, 30, 60].map((n) => '<button class="chip" data-a="edTime" data-v="' + n + '">+' + n + " min</button>").join("") + '</div><div class="r2 bin"><input class="in" id="edTimeN" inputmode="numeric" placeholder="Other, in minutes" aria-label="Minutes focused"><button class="btn sm" data-a="edTime" data-v="c">Add</button></div><p class="hint" style="margin-top:6px">For work you did without the timer, including after the task is ticked off. It counts toward your focus minutes, XP and guess vs. tracked.' + (it.spent ? " Tracked so far: " + dur(it.spent / 60) + "." : "") + "</p></div>" : "") +
     '<div class="f"><label>Notes</label><textarea class="in" data-f="notes" aria-label="Notes">' + esc(it.notes || "") + "</textarea></div>" +
     '<div class="f r2"><button class="btn" data-a="closeSheet">Save</button>' + (ed.isNew ? '<button class="btn ghost" data-a="cancelSheet">Cancel</button>' : '<button class="btn danger" data-a="delItem">Delete</button>') + "</div>" +
@@ -1625,7 +1726,9 @@ function settingsBody() {
     '<span class="lab" style="margin-top:12px">Accent colour</span><div class="accents">' + ACCENTS.map((a) => { const open = topLevel() >= a[2], on = (s.accent || "teal") === a[0];
       return '<button class="acc" data-a="accent" data-v="' + a[0] + '"' + (open ? "" : " disabled") + ' aria-pressed="' + on + '" aria-label="' + a[1] + (open ? "" : ", unlocks at level " + a[2]) + '"><i style="background:' + a[3] + '"></i><span>' + a[1] + "</span><em>" + (open ? (on ? "In use" : "Unlocked") : "🔒 Level " + a[2]) + "</em></button>"; }).join("") + "</div>" +
     '<p class="hint" style="margin-top:6px">You are level ' + game().L + ". New colours unlock as you level up.</p>" +
-    '<span class="lab" style="margin-top:12px">Sounds</span><select class="in" data-s="sound">' + opts([["1", "On"], ["", "Off"]], s.sound ? "1" : "") + "</select></details>" +
+    '<span class="lab" style="margin-top:12px">Sounds</span><select class="in" data-s="sound">' + opts([["1", "On"], ["", "Off"]], s.sound ? "1" : "") + "</select>" +
+    '<span class="lab" style="margin-top:12px">Vibration</span><select class="in" data-s="haptic">' + opts([["1", "On"], ["", "Off"]], s.haptic !== false ? "1" : "") + "</select>" +
+    '<span class="lab" style="margin-top:12px">Background</span><select class="in" data-s="bg">' + opts([["", "Calm (default)"], ["aurora", "Aurora"], ["sunset", "Sunset"], ["forest", "Forest"], ["ocean", "Deep sea"], ["sand", "Sand"]], s.bg || "") + "</select></details>" +
 
     '<details class="card grp"><summary>Bring in my Tally counter data</summary>' +
     '<p class="hint">Your tally tasks become habits here, with every past check-off and streak kept. Safe to run twice.</p>' +
@@ -1852,11 +1955,12 @@ function ripple(el) {
   d.className = "rp"; d.style.left = p.x + "px"; d.style.top = p.y + "px";
   $("#fx").appendChild(d); setTimeout(() => d.remove(), 650);
 }
+const buzz = (ms) => { if (set().haptic !== false && navigator.vibrate) navigator.vibrate(ms); };
 function celebrate(xp, el, levelBefore, big = true) {
   const p = spot(el); ripple(el);
   floatXp(xp, el); if (big) confetti(el);
   beep(big ? [523, 784] : [523]);
-  if (navigator.vibrate) navigator.vibrate(big ? 30 : 12);
+  buzz(big ? 30 : 12);
   const g = game();
   if (g.L > levelBefore) setTimeout(() => {
     confetti({ isConnected: true, getBoundingClientRect: () => ({ left: p.x, top: p.y, width: 1, height: 1 }) }, 60); beep([523, 659, 784, 1047]);
@@ -1901,6 +2005,28 @@ function checkAlarms() {
 // ================= event handlers =================
 const A = {
   tab(el) { setTab(el.dataset.v); },
+  recapSeen(el) { put({ ...set(), recapSeen: el.dataset.v }); render(); },
+  planPick(el) {
+    const pk = (ui.planPick = ui.planPick || {}), id = el.dataset.id;
+    if (!pk[id] && Object.values(pk).filter(Boolean).length >= 3) return toast("Three is plenty. Drop one to swap.");
+    pk[id] = !pk[id]; render();
+  },
+  planSet() {
+    const pk = ui.planPick || {}, t = today();
+    for (const id of Object.keys(pk)) if (pk[id] && db.recs[id]) put({ ...db.recs[id], plan: t });
+    put({ ...set(), planDay: t }); ui.planPick = {}; render(); toast("Your three are set. Put them on the timeline if you want times.");
+  },
+  planSkip() { put({ ...set(), planDay: today() }); ui.planPick = {}; render(); },
+  rest() {
+    const t = today(), r = { ...(set().rest || {}) };
+    if (r[t]) delete r[t];
+    else { if (Object.keys(r).filter((k) => k >= addDays(t, -6) && k <= t).length >= 2) return toast("Two rest days a week is the limit."); r[t] = 1; }
+    put({ ...set(), rest: r }); render(); toast(r[t] ? "Rest day set. Your streak is safe." : "Rest day cancelled.");
+  },
+  edNow() { const id = ed.it.id; A.closeSheet(); setNow(id, ""); setTab("focus", "fwd"); },
+  lineDay(el) { ui.lday = el.dataset.v; render(); },
+  edColor(el) { readForm(); ed.it.color = el.dataset.v || el.value; setBody(edBody()); },
+  edColorOff() { readForm(); delete ed.it.color; setBody(edBody()); },
   settings: () => openSettings(),
   closeSheet: () => closeSheet(),
   pkOpen(el) { openPick(el); },
@@ -2347,6 +2473,7 @@ const C = {
     setBody(edBody());
   },
   edEst(el) { readForm(); ed.estC = el.value === "c"; setBody(edBody()); const n = $("#edEstN"); if (n) n.focus(); },
+  edColor(el) { A.edColor(el); },
   edList(el) { readForm(); ed.newList = el.value === "__new"; setBody(edBody()); const n = $("#edNewList"); if (n) n.focus(); },
   remWhen(el) {
     readForm();
@@ -2369,7 +2496,7 @@ document.addEventListener("change", (e) => {
   const el = e.target;
   if (el.dataset.c && C[el.dataset.c]) return C[el.dataset.c](el);
   if (el.dataset.s) {
-    const k = el.dataset.s, v = k === "defOff" || k === "chime" ? +el.value : k === "sound" ? !!el.value : el.value;
+    const k = el.dataset.s, v = k === "defOff" || k === "chime" ? +el.value : k === "sound" || k === "haptic" ? !!el.value : el.value;
     put({ ...set(), [k]: v }); if (k === "theme") applyTheme();
   }
   if (el.id === "tapLabel") { const s = set(); put({ ...s, tap: { ...s.tap, label: el.value } }); }
@@ -2415,6 +2542,69 @@ document.addEventListener("keydown", (e) => {
 
 // ---------- drag a habit by its grip to reorder ----------
 let drag = null;
+// Timeline: drag a block to move it, pull its bottom edge to change its length, or drag a chip from the tray onto the day.
+let tld = null, tlEnd = 0;
+const TLPX = 1.15, snap15 = (m) => Math.max(0, Math.min(1425, Math.round(m / 15) * 15));
+function tlMinutes(rail, y) { const r = rail.getBoundingClientRect(); return snap15(+rail.dataset.lo + (y - r.top) / TLPX); }
+function tlSetTime(id, k, min) {
+  const it = db.recs[id], o = O();
+  if (!it || it.type !== "item") return;
+  const base = it.at != null && it.rep ? dayKey(it.at, o) : it.at != null && !it.allDay ? dayKey(it.at, o) : it.at != null ? dayKey(it.at, o) : k, prev = { ...it };
+  put({ ...it, at: keyTs(base, o, Math.floor(min / 60), min % 60), allDay: false });
+  toast("Set for " + fmtTime(keyTs(base, o, Math.floor(min / 60), min % 60), o), () => put(prev));
+}
+function tlSetLen(id, len) {
+  const it = db.recs[id];
+  if (!it || it.type !== "item") return;
+  const prev = { ...it };
+  put(it.kind === "event" ? { ...it, dur: len } : { ...it, est: len });
+  toast("Length set to " + dur(len), () => put(prev));
+}
+function tlStart(e) {
+  if (e.button > 0 || tld) return;
+  const rz = e.target.closest(".tlr"), blk = e.target.closest(".tlb"), trc = e.target.closest(".trc");
+  if (!rz && !blk && !trc) return;
+  if (e.target.closest(".tick")) return;
+  const rail = (blk || rz) ? e.target.closest(".tl") : $(".tl");
+  if (!rail) return;
+  const touch = e.pointerType === "touch";
+  tld = { mode: rz ? "size" : blk ? "move" : "tray", el: blk || trc, rail, id: (rz || blk || trc).dataset.id, x0: e.clientX, y0: e.clientY, on: false, pid: e.pointerId, top0: blk ? parseFloat(blk.style.top) : 0, h0: blk ? parseFloat(blk.style.height) : 0, timer: 0 };
+  if (touch && tld.mode !== "size") { const t0 = tld; t0.timer = setTimeout(() => { if (tld === t0) { t0.armed = true; navigator.vibrate && buzz(15); t0.el.classList.add("lift"); } }, 320); } else tld.armed = true;
+}
+function tlMove(e) {
+  if (!tld || e.pointerId !== tld.pid) return;
+  const dy = e.clientY - tld.y0, dx = e.clientX - tld.x0;
+  if (!tld.on) {
+    if (Math.hypot(dx, dy) < 6) return;
+    if (!tld.armed) { clearTimeout(tld.timer); tld = null; return; }
+    tld.on = true; tld.el.classList.add("lift"); document.body.classList.add("tldrag");
+    if (tld.mode === "tray") { const g = tld.ghost = tld.el.cloneNode(true); g.classList.add("ghostchip"); document.body.appendChild(g); }
+  }
+  e.preventDefault();
+  if (tld.mode === "move") tld.el.style.top = Math.max(0, tld.top0 + dy) + "px";
+  else if (tld.mode === "size") tld.el.style.height = Math.max(22, tld.h0 + dy) + "px";
+  else { tld.ghost.style.left = e.clientX + 8 + "px"; tld.ghost.style.top = e.clientY - 14 + "px"; const r = tld.rail.getBoundingClientRect(); tld.over = e.clientY >= r.top && e.clientY <= r.bottom; tld.ghost.classList.toggle("ok", tld.over); }
+}
+function tlEndDrag(e, cancel) {
+  if (!tld || (e && e.pointerId !== tld.pid)) return;
+  const t = tld; tld = null; clearTimeout(t.timer);
+  t.el.classList.remove("lift"); document.body.classList.remove("tldrag"); if (t.ghost) t.ghost.remove();
+  if (!t.on) { if (t.stale) render(); return; }
+  tlEnd = Date.now();
+  if (cancel) return render();
+  const k = t.rail.dataset.k;
+  if (t.mode === "move") tlSetTime(t.id, k, snap15(+t.rail.dataset.lo + parseFloat(t.el.style.top) / TLPX));
+  else if (t.mode === "size") tlSetLen(t.id, Math.max(15, Math.round(parseFloat(t.el.style.height) / TLPX / 15) * 15));
+  else if (t.over) tlSetTime(t.id, k, tlMinutes(t.rail, e.clientY));
+  render();
+}
+document.addEventListener("pointerdown", tlStart);
+document.addEventListener("pointermove", tlMove, { passive: false });
+document.addEventListener("pointerup", (e) => tlEndDrag(e, false));
+document.addEventListener("pointercancel", (e) => tlEndDrag(e, true));
+document.addEventListener("touchmove", (e) => { if (tld && tld.on) e.preventDefault(); }, { passive: false });
+document.addEventListener("click", (e) => { if (Date.now() - tlEnd < 350) { e.stopPropagation(); e.preventDefault(); } }, true);
+document.addEventListener("contextmenu", (e) => { if (tld) e.preventDefault(); });
 function commitOrder(ids) { ids.forEach((id, n) => { const h = db.recs[id]; if (h && h.ord !== n) put({ ...h, ord: n }); }); }
 function moveHabit(id, d) {
   const ids = habits().map((h) => h.id), i = ids.indexOf(id), j = i + d;
@@ -2487,7 +2677,7 @@ const endRowSwipe = (commit) => {
   if (!on) return;
   row.classList.remove("swiping"); row.style.transform = ""; delete row.dataset.sw;
   if (!commit) return;
-  if (dx > 90) { toggleTask(row.dataset.id, row.querySelector(".chk")); done(); }
+  if (dx > 90) { toggleTask(row.dataset.id, row.querySelector(".tick")); done(); }
   else if (dx < -90) postpone(row.dataset.id);
 };
 $("#main").addEventListener("touchend", () => endRowSwipe(true), { passive: true });
@@ -2519,6 +2709,7 @@ const topLevel = () => Math.max(game().L, set().maxL || 1); // the highest level
 function applyTheme() {
   const s = set(), t = s.theme, root = document.documentElement;
   if (t === "auto") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", t);
+  if (s.bg) root.setAttribute("data-bg", s.bg); else root.removeAttribute("data-bg");
   const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches), a = ACCENTS.find((x) => x[0] === s.accent);
   if (!a || a[0] === "teal") for (const v of ["--accent", "--accent-ink", "--soft"]) root.style.removeProperty(v);
   else { root.style.setProperty("--accent", dark ? a[4] : a[3]); root.style.setProperty("--accent-ink", dark ? "#0E1418" : "#FFFFFF"); root.style.setProperty("--soft", dark ? a[6] : a[5]); }
