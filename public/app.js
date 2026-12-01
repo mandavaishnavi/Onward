@@ -23,6 +23,7 @@ const PAL = [
   ["Pastels", ["#F6C7BD", "#F7DDA6", "#E5E5A8", "#C6E5B4", "#B4E1D8", "#BCD7F2", "#CEC8EF", "#F2C5DE", "#FFF3A3", "#FFFFFF", "#D8BBA4", "#8FC7C2", "#A5E8EC", "#C9CC9A"]],
   ["Medium", ["#ED9C8C", "#ECBC6A", "#C0CA76", "#8AC290", "#71C0B6", "#7EABDD", "#A598DA", "#DE8CB6", "#F7D54A", "#9AA5AF", "#B07F5C", "#3F9C96", "#45C7CF", "#8F9440"]],
   ["Deeper", ["#E4705C", "#E09A2E", "#9BAF45", "#4FA06B", "#2E9E93", "#3F7FC8", "#7C68C4", "#C9538F", "#F2BE00", "#15181C", "#7A4A2B", "#0F6E69", "#0E9AA7", "#5F6B1E"]],
+  ["More colours", ["#C62828", "#E8590C", "#B8860B", "#7CB518", "#0B8A5F", "#29B6F6", "#3949AB", "#8E24AA", "#D81B60", "#FF6F91", "#5D4037", "#455A64", "#2B3A55", "#6B8E23"]],
 ];
 const COLORS = PAL[1][1];
 const GRIP = '<svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.8"/><circle cx="15" cy="6" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="15" cy="12" r="1.8"/><circle cx="9" cy="18" r="1.8"/><circle cx="15" cy="18" r="1.8"/></svg>';
@@ -658,7 +659,7 @@ function timeline(list, k, force) {
   const lanes = ends.length, nd = loc(Date.now(), o), nowM = k === today() ? nd.getUTCHours() * 60 + nd.getUTCMinutes() : -1;
   let lo = Math.floor(Math.min(...ev.map((e) => e.m)) / 60) * 60, hi = Math.max(lo + 120, Math.ceil(Math.max(...ev.map((e) => e.m + e.len)) / 60) * 60);
   if (force) { lo = ui.tlEarly ? 0 : Math.min(ev.length ? lo : 480, 480); hi = Math.max(ev.length ? hi : 1440, 1440); }
-  let h = (force && lo > 0 ? '<button class="btn ghost sm tlearly" data-a="tlEarly">↑ Show earlier hours (12 AM – ' + ((lo / 60) % 12 || 12) + (lo / 60 < 12 ? " AM" : " PM") + ")</button>" : "") + '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
+  let h = (force && ui.tlEarly ? '<button class="btn ghost sm tlearly" data-a="tlEarly">↓ Hide earlier hours</button>' : force && lo > 0 ? '<button class="btn ghost sm tlearly" data-a="tlEarly">↑ Show earlier hours (12 AM – ' + ((lo / 60) % 12 || 12) + (lo / 60 < 12 ? " AM" : " PM") + ")</button>" : "") + '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
   for (let m = lo; m <= hi; m += 60) h += '<span class="tlh" style="top:' + Math.round((m - lo) * PX) + 'px">' + ((m / 60) % 12 || 12) + (m / 60 < 12 || m / 60 === 24 ? " AM" : " PM") + "</span>";
   for (const e of ev) {
     const it = e.x.it, col = taskCol(it), t = fmtTime(e.x.occ, o);
@@ -967,7 +968,7 @@ function vHabits() {
   if (all.length) h += hCal();
   const ne = all_("entry").length, hb = s.tap.habit && db.recs[s.tap.habit] && !db.recs[s.tap.habit].del ? s.tap.habit : "";
   h += '<div class="sec">Tap counter<button data-a="entries">Saved entries' + (ne ? " (" + ne + ")" : "") + '</button></div><div class="card tap">' +
-    (all.length ? '<select class="in" id="tapHab" data-c="tapHab" aria-label="What are you counting?"><option value="">Name it myself</option>' + all.map((x) => '<option value="' + x.id + '"' + (hb === x.id ? " selected" : "") + ">Habit: " + esc(x.name) + "</option>").join("") + "</select>" : "") +
+    (all.length ? '<select class="in" data-c="tapHab" aria-label="What are you counting?"><option value="">Name it myself</option><option value="__new">+ Add habit</option>' + all.map((x) => '<option value="' + x.id + '"' + (hb === x.id ? " selected" : "") + ">Habit: " + esc(x.name) + "</option>").join("") + "</select>" : "") +
     (hb ? "" : '<input class="in" id="tapLabel" placeholder="What are you counting?" value="' + esc(s.tap.label || "") + '" aria-label="Counter label">') +
     '<button class="tapzone" data-a="tap" data-v="1" aria-label="Add one"><div class="num" id="tapNum">' + (hb ? (db.recs[hb].done || {})[t] || 0 : v) + "</div>" + marks(hb ? (db.recs[hb].done || {})[t] || 0 : v) + '<div class="hint">Tap anywhere here to add one</div></button>' +
     '<div class="r2"><button class="btn ghost" data-a="tap" data-v="-1" aria-label="Subtract one">−1</button>' + (hb ? "" : '<button class="btn" data-a="tapSave">Save</button>' + (v ? '<button class="btn ghost" data-a="tap" data-v="0">Reset</button>' : "")) + "</div></div>";
@@ -1143,7 +1144,7 @@ function presetRow(k, label, pick, inputId, goAction, goLabel) {
 // ---------- picker for what the standalone timer is timing ----------
 const fpIcon = (r) => r.type === "habit"
   ? '<span class="fpi" style="background:' + calColor(r.color) + ";color:" + inkOn(calColor(r.color)) + '">' + (r.icon ? iconHtml(r.icon, 1) : "↻") + "</span>"
-  : '<span class="fpi task">' + (r.icon ? iconHtml(r.icon, 1) : "✓") + "</span>";
+  : '<span class="fpi task" style="background:' + taskCol(r) + ";color:" + inkOn(taskCol(r)) + '">' + (r.icon ? iconHtml(r.icon, 1) : "✓") + "</span>";
 function fpList(q) {
   const o = O(), now = Date.now(), start = startToday(), f = (name) => !q || name.toLowerCase().includes(q);
   const rowHtml = (id, icon, name, meta) => '<button class="fprow" data-a="foPickSet" data-id="' + id + '" aria-pressed="' + (ui.foRef === id) + '">' + icon + '<span class="pt"><b>' + esc(name) + "</b>" + (meta ? "<small>" + meta + "</small>" : "") + '</span><span class="fpk">' + (ui.foRef === id ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : "") + "</span></button>";
@@ -1235,7 +1236,7 @@ function vFocus() {
   }
   const L = logs().filter((l) => dayKey(l.at, o) === t), mins = L.filter((l) => l.k === "focus").reduce((a, l) => a + (l.min || 0), 0);
   h += '<div class="stats s3"><button class="card stat" data-a="foLog"><b>' + L.filter((l) => l.k === "focus").length + '</b><span>Sessions today ›</span></button><button class="card stat" data-a="foViz"><b>' + mins +
-    '</b><span>Minutes focused today ›</span></button><div class="card stat"><b>' + L.filter((l) => l.k === "step").length + "</b><span>Steps today</span></div></div>";
+    '</b><span>Minutes focused today ›</span></button><button class="card stat" data-a="stLog"><b>' + L.filter((l) => l.k === "step").length + "</b><span>Steps today ›</span></button></div>";
   const hs = all("hist").sort((a, b) => a.at - b.at);
   h += '<div class="sec">Guess vs. tracked time</div>';
   if (!hs.length) h += '<p class="hint">Guess how long a task takes, run the timer while you do it, and finish it. Your real ratio shows up here.</p>';
@@ -1700,7 +1701,15 @@ function saveHabit() {
   delete h.isNew; delete h._durC; delete h._em; delete h._iconSet; delete h._ai;
   put(h);
 }
-const swatches = (a, cur) => PAL.map(([name, cols]) => '<div class="swl">' + name + '</div><div class="sw">' + cols.map((c) => '<button data-a="' + a + '" data-v="' + c + '" style="background:' + c +
+// Colours you picked yourself on tasks, habits and lists (not in the suggested palettes), kept as a palette of their own.
+function myColours(cur) {
+  const std = new Set(PAL.flatMap((p) => p[1].map((c) => c.toLowerCase())) ), seen = new Set(), out = [];
+  const add = (c) => { c = String(c || "").toLowerCase(); if (/^#[0-9a-f]{6}$/.test(c) && !std.has(c) && !seen.has(c)) { seen.add(c); out.push(c); } };
+  add(cur);
+  for (const r of Object.values(db.recs).filter((x) => !x.del).sort((a, b) => (b.u || 0) - (a.u || 0))) add(r.color);
+  return out.slice(0, 14);
+}
+const swatches = (a, cur) => (myColours(cur).length ? [["My colours", myColours(cur)]] : []).concat(PAL).map(([name, cols]) => '<div class="swl">' + name + '</div><div class="sw">' + cols.map((c) => '<button data-a="' + a + '" data-v="' + c + '" style="background:' + c +
   '" aria-pressed="' + (c.toLowerCase() === String(cur).toLowerCase()) + '" aria-label="' + name + " colour " + c + '"></button>').join("") + "</div>").join("") +
   '<label class="custom"><input type="color" data-c="' + a + '" value="' + (/^#[0-9a-f]{6}$/i.test(cur) ? cur : "#71C0B6") + '" aria-label="Custom colour"><span class="hint">or pick your own</span></label>';
 let ld = null;
@@ -1862,6 +1871,14 @@ function reviewBody() {
 // ---------- focus history and charts ----------
 const focusName = (l) => { const r = db.recs[l.ref]; return r ? (r.title || r.name) : l.ref ? String(l.title || "").replace(/^Focused \d+ min:? ?/, "") || "Removed item" : "No specific task"; };
 const focusTags = (l) => { const r = db.recs[l.ref]; return !r ? [] : r.type === "habit" ? (r.tag ? [tagKey(r.tag)] : []) : (r.tags || []).map(tagKey); };
+function stLogBody() {
+  const o = O(), L = logs().filter((l) => l.k === "step" && dayKey(l.at, o) === today()).sort((a, b) => b.at - a.at);
+  if (!L.length) return '<div class="empty">No steps logged today.</div>';
+  return '<p class="hint">Each step you finish adds a little XP. Remove one here if it was a mistake.</p><div class="card list">' + L.map((l) => {
+    const r = db.recs[l.ref];
+    return '<div class="hrow"><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + (r ? esc(r.title || r.name) + " · " : "") + fmtTime(l.at, o) + " · +" + (l.xp || 0) + ' XP</div></div><button class="x" data-a="stLogDel" data-id="' + l.id + '" aria-label="Delete this step">×</button></div>';
+  }).join("") + "</div>";
+}
 function foLogBody() {
   const o = O(), now = Date.now(), L = logs().filter((l) => l.k === "focus").sort((a, b) => b.at - a.at);
   if (!L.length) return '<div class="empty">No sessions yet. Start a timer on the Now tab and it will be logged here.</div>';
@@ -2203,7 +2220,7 @@ const A = {
     if (!prev) return;
     del(id); toast("Deleted.", () => put({ ...prev, del: 0 })); done();
   },
-  tlEarly() { ui.tlEarly = true; render(); },
+  tlEarly() { ui.tlEarly = !ui.tlEarly; render(); },
   hcal(el) { ui.hcal = el.dataset.v; render(); },
   hMonth(el) { const v = +el.dataset.v, [y, m] = ui.hmonth.split("-").map(Number); ui.hmonth = v ? new Date(Date.UTC(y, m - 1 + v, 1)).toISOString().slice(0, 7) : today().slice(0, 7); render(); },
   hSort() { ui.hSort = ui.hSort === "tag" ? "manual" : "tag"; lsSet("onward.hsort", ui.hSort); render(); },
@@ -2403,6 +2420,8 @@ const A = {
     put({ id, type: "log", k: "bonus", title: "Weekly review", at: Date.now(), xp: 20 });
     celebrate(20, el, before); closeSheet(true); toast("Review done. +20 XP");
   },
+  stLog() { openSheet("Steps today", stLogBody(), null, "Close"); },
+  stLogDel(el) { del(el.dataset.id); setBody(stLogBody()); render(); },
   foLog() { openSheet("Focus sessions", foLogBody(), null, "Close"); },
   foLogDel(el) { del(el.dataset.id); setBody(foLogBody()); },
   foViz() { openSheet("Minutes focused", foVizBody(), null, "Close"); },
@@ -2600,6 +2619,12 @@ const C = {
   hdDur(el) { readHd(); hd._durC = el.value === "c"; setBody(hdBody()); const n = $("#hdDurN"); if (n) n.focus(); },
   tapHab(el) {
     const s = set(), id = el.value;
+    if (id === "__new") { // a brand-new habit that counts every tap, linked once it is saved
+      editHabit(); hd.tally = true; setBody(hdBody());
+      const nid = hd.id, orig = onSheetClose;
+      onSheetClose = () => { if (orig) orig(); const r = db.recs[nid]; if (r && !r.del) put({ ...set(), tap: { ...set().tap, habit: nid } }); render(); };
+      render(); return;
+    }
     if (id && !db.recs[id].tally) { put({ ...db.recs[id], tally: true }); toast("That habit now counts every tap, with no daily limit."); }
     put({ ...s, tap: { ...s.tap, habit: id } }); render();
   },
