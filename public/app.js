@@ -1164,7 +1164,7 @@ function timerBox(hasStep) {
   if (fo && fo.ended) return '<p class="ended">' + (fo.starter ? "2 minutes done. Starting was the hard part." : dur(fo.min) + " done.") + '</p><div class="acts"><button class="btn" data-a="foStart" data-v="10">Keep going 10 min</button><button class="btn ghost" data-a="foStart" data-v="25">25 min</button>' +
     (hasStep ? '<button class="btn ghost" data-a="nwStepDone">Step done</button>' : '<button class="btn ghost" data-a="foClear">Enough for now</button>') + "</div>";
   return '<button class="btn big" data-a="foStart" data-v="2" data-s="1">Start with 2 minutes</button>' + presetRow("timers", "Or commit to", "foStart", "foCustom", "foCustom", "Start") +
-    '<div class="commit"><button class="chip" data-a="foStart" data-v="sw">⏱ Stopwatch</button></div>' +
+    '<div class="commit"><span class="hint">Or count up with no limit</span><button class="btn soft" style="width:100%;margin-top:6px" data-a="foStart" data-v="sw">▶ Start stopwatch</button></div>' +
     (hasStep ? '<div class="acts"><button class="btn ghost" data-a="nwStepDone">Step done</button></div>' : "");
 }
 function panelHtml() {
