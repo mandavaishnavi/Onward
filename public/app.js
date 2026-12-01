@@ -621,7 +621,7 @@ function row(it, opt = {}) {
 const quickAdd = (ph) => '<div class="card qa"><input id="qa" type="text" list="names" enterkeyhint="done" autocomplete="off" placeholder="' + esc(ph) +
   '" aria-label="Quick add"><button data-a="qaAdd" aria-label="Add">+</button></div><div class="qap" id="qap"></div>';
 // A ticked-off circle in the Done lists. Tapping it undoes the tick.
-const doneTick = (l) => { const r = db.recs[l.ref]; return r && !r.del && (l.k === "task" || l.k === "habit") ? '<button class="tick" style="--hc:var(--accent);--ik:var(--accent-ink)" data-a="untick" data-k="' + l.k + '" data-id="' + l.ref + '" aria-pressed="true" aria-label="Mark not done: ' + esc(l.title) + '"></button>' : '<span class="chk" aria-pressed="true"></span>'; };
+const doneTick = (l) => { const r = db.recs[l.ref]; return r && !r.del && (l.k === "task" || l.k === "habit") ? '<button class="tick" style="--hc:var(--accent);--ik:var(--accent-ink)" data-a="untick" data-k="' + l.k + '" data-id="' + l.ref + '" aria-pressed="true" aria-label="Mark not done: ' + esc(l.title) + '"></button>' : '<button class="tick" style="--hc:var(--accent);--ik:var(--accent-ink)" data-a="logDel" data-id="' + l.id + '" aria-pressed="true" aria-label="Remove from today: ' + esc(l.title) + '"></button>'; };
 const habitRow = (h, m = {}) => {
   const k = today(), n = (h.done || {})[k] || 0, freq = h.freq || 1, full = n >= freq, st = habitStats(h), col = calColor(h.color), times = habitTimes(h);
   const lead = m.selecting ? '<button class="chk sq" data-a="hSelect" data-id="' + h.id + '" aria-pressed="' + !!ui.selected[h.id] + '" aria-label="Select ' + esc(h.name) + '"></button>'
@@ -658,8 +658,8 @@ function timeline(list, k, force) {
   for (const e of ev) { let l = ends.findIndex((t) => t <= e.m); if (l < 0) l = ends.length; ends[l] = e.m + e.len; e.lane = l; }
   const lanes = ends.length, nd = loc(Date.now(), o), nowM = k === today() ? nd.getUTCHours() * 60 + nd.getUTCMinutes() : -1;
   let lo = Math.floor(Math.min(...ev.map((e) => e.m)) / 60) * 60, hi = Math.max(lo + 120, Math.ceil(Math.max(...ev.map((e) => e.m + e.len)) / 60) * 60);
-  if (force) { lo = ui.tlEarly ? 0 : Math.min(ev.length ? lo : 480, 480); hi = Math.max(ev.length ? hi : 1440, 1440); }
-  let h = (force && ui.tlEarly ? '<button class="btn ghost sm tlearly" data-a="tlEarly">↓ Hide earlier hours</button>' : force && lo > 0 ? '<button class="btn ghost sm tlearly" data-a="tlEarly">↑ Show earlier hours (12 AM – ' + ((lo / 60) % 12 || 12) + (lo / 60 < 12 ? " AM" : " PM") + ")</button>" : "") + '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
+  if (force) { lo = 0; hi = Math.max(ev.length ? hi : 1440, 1440); }
+  let h = (force ? '<span id="tlTop" data-first="' + (ev.length ? Math.min(...ev.map((e) => e.m)) : 480) + '"></span>' : "") + '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
   for (let m = lo; m <= hi; m += 60) h += '<span class="tlh" style="top:' + Math.round((m - lo) * PX) + 'px">' + ((m / 60) % 12 || 12) + (m / 60 < 12 || m / 60 === 24 ? " AM" : " PM") + "</span>";
   for (const e of ev) {
     const it = e.x.it, col = taskCol(it), t = fmtTime(e.x.occ, o);
@@ -1342,6 +1342,7 @@ function setTab(tab, dir) {
   else if (!hasLayer("tab")) pushLayer("tab", () => { ui.tab = "today"; render(); });
   if (ui.selecting) { ui.selecting = false; ui.selected = {}; dropLayer("select"); }
   ui.tab = tab; $("#main").scrollTop = 0; render(); $("#main").scrollTop = 0;
+  if (tab === "line") { const t = $("#tlTop"), rail = $(".tl"); if (t && rail) { const mn = $("#main"), first = Math.min(+t.dataset.first, 480); mn.scrollTop = rail.getBoundingClientRect().top - mn.getBoundingClientRect().top + first * 1.15 - 60; } }
   const m = $("#main");
   m.classList.remove("fwd", "back", "enter"); void m.offsetWidth; if (dir) m.classList.add(dir);
   m.classList.add("enter"); clearTimeout(enterT); enterT = setTimeout(() => m.classList.remove("enter"), 700);
@@ -1662,11 +1663,11 @@ function editHabit(id) {
 }
 const sugHtml = () => icSugs(hd._ai, hd.name, hd.icon).map((k) => icBtn("hdIcon", k, hd.icon)).join("");
 function hdBody() {
-  const freq = hd.freq || 1, tags = tagGroups(habits()).filter((g) => g.key && g.key !== tagKey(hd.tag)).map((g) => g.label);
+  const freq = hd.freq || 1, tags = (() => { const m = {}; for (const g of tagGroups(habits())) if (g.key) m[g.key] = g.label; for (const i of items()) for (const t of i.tags || []) if (!m[tagKey(t)]) m[tagKey(t)] = t; return Object.keys(m).filter((k) => k !== tagKey(hd.tag)).map((k) => m[k]); })();
   return '<input class="in title" data-f="name" id="hdName" list="names" autocomplete="off" placeholder="e.g. Drink water" value="' + esc(hd.name) + '"' + (hd.isNew ? " autofocus" : "") + ">" +
     '<div class="f"><label>Icon</label>' + iconPicker(hd.icon, sugHtml(), "hdIcon", "hdIconAi", "hdEmoji", hd._em, "hdSug") + "</div>" +
     '<div class="f"><label>Tag</label><input class="in" data-f="tag" autocomplete="off" placeholder="e.g. health, study" value="' + esc(hd.tag || "") + '" aria-label="Tag">' +
-    (tags.length ? '<div class="chips" style="margin-top:8px">' + tags.map((t) => '<button class="chip" data-a="hdTag" data-v="' + esc(t) + '">#' + esc(t) + "</button>").join("") + "</div>" : "") + "</div>" +
+    (tags.length ? '<div class="chips tagsug" aria-label="Your tags">' + tags.map((t) => '<button class="chip" data-a="hdTag" data-v="' + esc(t) + '">#' + esc(t) + "</button>").join("") + "</div>" : "") + "</div>" +
     '<div class="f"><label>Times per day</label><div class="stepper"><button data-a="hdFreq" data-v="-1" aria-label="Fewer times">−</button><b>' + freq + '</b><button data-a="hdFreq" data-v="1" aria-label="More times">+</button><span class="hint">' +
     (freq === 1 ? "Once a day" : "Tap " + freq + " times to finish the day") + "</span></div></div>" +
     '<div class="f"><label>Counting</label><div class="chips">' + chipBtn("hdTally", "0", "Daily check-off", !hd.tally) + chipBtn("hdTally", "1", "Tally counter", !!hd.tally) + '</div><p class="hint" style="margin-top:6px">' + (hd.tally ? "Every tap adds one, with no daily limit. Your calendar shades each day against your highest day so far." : "Check it off once, or the number of times you set above.") + "</p></div>" +
@@ -2134,6 +2135,12 @@ const A = {
   toggle(el) {
     const it = db.recs[el.dataset.id], go = () => { toggleTask(el.dataset.id, el); done(); };
     if (it && !it.done) waveThen(el, taskCol(it), go); else go();
+  },
+  logDel(el) {
+    const l = db.recs[el.dataset.id];
+    if (!l) return;
+    const prev = { ...l }; del(l.id);
+    toast("Removed.", () => put({ ...prev, del: 0 })); done();
   },
   untick(el) {
     const id = el.dataset.id;
@@ -2669,6 +2676,7 @@ document.addEventListener("input", (e) => {
   if (e.target.id === "qa") $("#qap").textContent = quickPreview(e.target.value);
   if (e.target.id === "q") { ui.q = e.target.value; render(); }
   if (e.target.dataset && e.target.dataset.f === "tags") filterTagSug(e.target);
+  if (hd && e.target.dataset && e.target.dataset.f === "tag") { const q = e.target.value.trim().replace(/^#/, "").toLowerCase(); for (const b of $$("#sheet .tagsug .chip")) b.hidden = !!(q && !b.dataset.v.toLowerCase().includes(q)); }
   if (e.target.id === "fpQ") $("#fpList").innerHTML = fpList(e.target.value.trim().toLowerCase());
   if (e.target.id === "hdName" && hd) { hd.name = e.target.value; $("#hdSug").innerHTML = sugHtml(); }
   if (ed && e.target.dataset.f === "title" && $("#edSug")) { ed.it.title = e.target.value; $("#edSug").innerHTML = edSugHtml(); }
