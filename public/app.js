@@ -612,7 +612,8 @@ function row(it, opt = {}) {
   const lead = it.kind === "event"
     ? '<span class="evbar" style="background:' + esc(taskCol(it)) + '"></span>'
     : taskIcon(it, "tico");
-  return '<div class="row' + (it.kind === "task" && !opt.ghost ? " task" : "") + (it.done ? " done" : "") + (opt.ghost ? " ghost" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0">' + lead +
+  const gr = opt.grip ? '<span class="grip" aria-label="Drag to reorder ' + esc(it.title) + '" role="button" tabindex="0" data-id="' + it.id + '">' + GRIP + "</span>" : "";
+  return '<div class="row' + (it.kind === "task" && !opt.ghost ? " task" : "") + (it.done ? " done" : "") + (opt.ghost ? " ghost" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0">' + gr + lead +
     '<div class="rt"><div class="ti">' + esc(it.title) + "</div>" + (it.step && !it.done ? '<div class="st">→ ' + esc(it.step) + "</div>" : "") +
     (meta.length ? '<div class="me">' + meta.join(" · ") + "</div>" : "") + "</div>" + (it.kind === "task" && !opt.ghost ? taskTick(it, "tick") : "") + "</div>";
 }
@@ -656,8 +657,8 @@ function timeline(list, k, force) {
   for (const e of ev) { let l = ends.findIndex((t) => t <= e.m); if (l < 0) l = ends.length; ends[l] = e.m + e.len; e.lane = l; }
   const lanes = ends.length, nd = loc(Date.now(), o), nowM = k === today() ? nd.getUTCHours() * 60 + nd.getUTCMinutes() : -1;
   let lo = Math.floor(Math.min(...ev.map((e) => e.m)) / 60) * 60, hi = Math.max(lo + 120, Math.ceil(Math.max(...ev.map((e) => e.m + e.len)) / 60) * 60);
-  if (force) { lo = Math.min(ev.length ? lo : 480, 480); hi = Math.max(ev.length ? hi : 1440, 1440); }
-  let h = '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
+  if (force) { lo = ui.tlEarly ? 0 : Math.min(ev.length ? lo : 480, 480); hi = Math.max(ev.length ? hi : 1440, 1440); }
+  let h = (force && lo > 0 ? '<button class="btn ghost sm tlearly" data-a="tlEarly">↑ Show earlier hours (12 AM – ' + ((lo / 60) % 12 || 12) + (lo / 60 < 12 ? " AM" : " PM") + ")</button>" : "") + '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
   for (let m = lo; m <= hi; m += 60) h += '<span class="tlh" style="top:' + Math.round((m - lo) * PX) + 'px">' + ((m / 60) % 12 || 12) + (m / 60 < 12 || m / 60 === 24 ? " AM" : " PM") + "</span>";
   for (const e of ev) {
     const it = e.x.it, col = taskCol(it), t = fmtTime(e.x.occ, o);
@@ -702,7 +703,7 @@ function vToday() {
     if (i.kind === "event") for (const oc of occurrences(i, o, start, end)) cur.push({ it: i, occ: oc });
     else if (i.at >= start && i.at < end) cur.push({ it: i, occ: i.at });
   }
-  cur.sort((a, b) => b.it.allDay - a.it.allDay || a.occ - b.occ);
+  cur.sort((a, b) => b.it.allDay - a.it.allDay || (a.it.tord ?? 1e9) - (b.it.tord ?? 1e9) || a.occ - b.occ);
   const hs = habits(), hd = hs.filter((h) => habitDone(h, t)).length;
   const done = logs().filter((l) => dayKey(l.at, o) === t).sort((a, b) => b.at - a.at);
   const q = quest();
@@ -730,9 +731,9 @@ function vToday() {
     : '<p class="hint">Want to do this one today? No is a fine answer.</p><div class="acts"><button class="btn sm" data-a="shToday" data-id="' + so.it.id + '">Today</button><button class="btn ghost sm" data-a="shNo" data-id="' + so.it.id + '">Not today</button><button class="btn ghost sm" data-a="shDrop" data-id="' + so.it.id + '">Let it go</button></div>') + "</div>";
   if (lateV.length) h += '<div class="sec">Carried over <span class="n">' + lateV.length + '</span><button data-a="lateToday">Move all to today</button></div><div class="card list">' + lateV.map((i) => row(i)).join("") + "</div>";
   h += '<div class="sec">Today <span class="n">' + (curV.length || "") + "</span></div>";
-  h += curV.length ? '<div class="card list">' + curV.map((x) => row(x.it, { occ: x.occ, timeOnly: true })).join("") + "</div>"
+  h += curV.length ? '<div class="card list">' + curV.map((x) => row(x.it, { occ: x.occ, timeOnly: true, grip: curV.length > 1 })).join("") + "</div>"
     : '<div class="card empty">' + (late.length || done.length ? "✨ Nothing else scheduled today." : "🌿 A clear day. Add one small thing above, or let me pick.") + "</div>";
-  if (hs.length) h += '<div class="sec">Habits <span class="n">' + hd + "/" + hs.length + '</span></div><div class="card list">' + habitList(hs) + "</div>";
+  if (hs.length) h += '<div class="sec">Habits <span class="n">' + hd + "/" + hs.length + '</span></div><div class="card list">' + habitList(hs, { grip: hs.length > 1 && ui.hSort !== "tag" }) + "</div>";
   if (done.length) {
     const xp = done.reduce((n, l) => n + (l.xp || 0), 0);
     h += '<div class="sec">Done today <span class="n">' + done.length + " · +" + xp + ' XP</span><button data-a="toggleDone">' + (ui.showDone ? "Hide" : "Show") + "</button></div>";
@@ -966,6 +967,7 @@ function vHabits() {
   if (all.length) h += hCal();
   const ne = all_("entry").length;
   h += '<div class="sec">Tap counter<button data-a="entries">Saved entries' + (ne ? " (" + ne + ")" : "") + '</button></div><div class="card tap"><input class="in" id="tapLabel" placeholder="What are you counting?" value="' + esc(s.tap.label || "") + '" aria-label="Counter label">' +
+    (all.length ? '<div class="f" style="margin:0 0 10px"><label for="tapHab">Also add each tap to a habit</label><select class="in" id="tapHab" data-c="tapHab"><option value="">No habit</option>' + all.map((x) => '<option value="' + x.id + '"' + (s.tap.habit === x.id ? " selected" : "") + ">" + esc(x.name) + "</option>").join("") + "</select></div>" : "") +
     '<button class="tapzone" data-a="tap" data-v="1" aria-label="Add one"><div class="num" id="tapNum">' + v + "</div>" + marks(v) + '<div class="hint">Tap anywhere here to add one</div></button>' +
     '<div class="r2"><button class="btn ghost" data-a="tap" data-v="-1" aria-label="Subtract one">−1</button><button class="btn" data-a="tapSave">Save</button>' + (v ? '<button class="btn ghost" data-a="tap" data-v="0">Reset</button>' : "") + "</div></div>";
   return h;
@@ -1143,7 +1145,7 @@ const fpIcon = (r) => r.type === "habit"
   : '<span class="fpi task">' + (r.icon ? iconHtml(r.icon, 1) : "✓") + "</span>";
 function fpList(q) {
   const o = O(), now = Date.now(), start = startToday(), f = (name) => !q || name.toLowerCase().includes(q);
-  const rowHtml = (id, icon, name, meta) => '<button class="fprow" data-a="foPickSet" data-id="' + id + '" aria-pressed="' + (ui.foRef === id) + '">' + icon + '<span class="pt"><b>' + esc(name) + "</b>" + (meta ? "<small>" + meta + "</small>" : "") + '</span><span class="tick">' + (ui.foRef === id ? "✓" : "") + "</span></button>";
+  const rowHtml = (id, icon, name, meta) => '<button class="fprow" data-a="foPickSet" data-id="' + id + '" aria-pressed="' + (ui.foRef === id) + '">' + icon + '<span class="pt"><b>' + esc(name) + "</b>" + (meta ? "<small>" + meta + "</small>" : "") + '</span><span class="fpk">' + (ui.foRef === id ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : "") + "</span></button>";
   const tk = items().filter((i) => i.kind === "task" && !i.done && f(i.title));
   const soon = tk.filter((i) => i.at != null && i.at < start + DAY).sort(byAt), later = tk.filter((i) => !(i.at != null && i.at < start + DAY)).sort(byAt).slice(0, 60);
   const meta = (i) => [i.at != null ? fmtWhen(i, o, now) : onShelf(i) ? "Meaning to" : "", listOf(i) ? listOf(i).name : "", i.est ? "~" + dur(i.est) : ""].filter(Boolean).map(esc).join(" · ");
@@ -1197,6 +1199,8 @@ function vFocus() {
         '<div class="sec">' + from + '</div><div class="card list">' + list.slice(0, 6).map((x) => '<div class="row" data-a="nwSet" data-id="' + x.id + '" role="button" tabindex="0"><div class="rt"><div class="ti">' + esc(x.title) + "</div>" +
         (x.left || x.est || x.at != null ? '<div class="me">' + [x.at != null ? fmtWhen(x, o, Date.now()) : "", x.est ? "~" + dur(x.est) : "", x.left ? "left off: " + x.left : ""].filter(Boolean).map(esc).join(" · ") + "</div>" : "") + "</div></div>").join("") + "</div>";
     }
+    const dl_ = logs().filter((l) => l.k === "task" && dayKey(l.at, o) === t && doneTick(l)).sort((a, b) => b.at - a.at).slice(0, 4);
+    if (dl_.length) h += '<div class="sec">Done today · tap the circle to undo</div><div class="card list">' + dl_.map((l) => '<div class="row done"><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + fmtTime(l.at, o) + "</div></div>" + doneTick(l) + "</div>").join("") + "</div>";
     const cand = db.recs[ui.foRef], tgt = cand && !cand.del && (cand.type === "habit" || !cand.done) ? cand : null; // a habit's "done" is its history, not a finished flag
     if (!tgt) ui.foRef = "";
     // What the timer is for: a button that opens a searchable picker, not the phone's plain dropdown.
@@ -1526,6 +1530,13 @@ function durBlock() {
     '<div class="r2" style="margin-top:8px;align-items:center"><span class="hint" style="flex:none">Ends on</span>' + pickField("date", 'data-f="ek" data-c="edEnd"', dayKey(en, o), "End date") + pickField("time", 'data-f="et" data-c="edEnd"', hhmm(en), "End time") + "</div>";
 }
 // Tags already in use, shown while the Tags field is focused. Tapping one adds it.
+// Show only the suggested tags that match what is being typed after the last comma.
+function filterTagSug(inp) {
+  const box = $("#sheet .tagsug"); if (!box) return;
+  const parts = inp.value.split(/[,\s]+/), frag = (/[,\s]$/.test(inp.value) ? "" : parts[parts.length - 1] || "").replace(/^#/, "").toLowerCase();
+  const have = parts.slice(0, /[,\s]$/.test(inp.value) ? parts.length : -1).map((x) => x.replace(/^#/, "").toLowerCase());
+  for (const b of $$(".chip", box)) { const t = b.dataset.v.toLowerCase(); b.hidden = !!(have.includes(t) || (frag && !t.includes(frag))); }
+}
 function tagSug(it) {
   const all = {}, mine = it.tags || [];
   for (const i of items()) for (const t of i.tags || []) all[t] = (all[t] || 0) + 1;
@@ -2174,6 +2185,13 @@ const A = {
   },
   habitMinus(el) { tickHabit(el.dataset.id, -1); done(); },
   habitOpen(el) { if (ui.selecting) return A.hSelect(el); if (ui.tab === "habits") return editHabit(el.dataset.id); ui.hcal = el.dataset.id; ui.hmonth = today().slice(0, 7); setTab("habits", "fwd"); },
+  lpEdit(el) { closeSheet(true); el.dataset.h === "1" ? editHabit(el.dataset.id) : editItem(el.dataset.id); },
+  lpDel(el) {
+    const id = el.dataset.id, prev = db.recs[id]; closeSheet(true);
+    if (!prev) return;
+    del(id); toast("Deleted.", () => put({ ...prev, del: 0 })); done();
+  },
+  tlEarly() { ui.tlEarly = true; render(); },
   hcal(el) { ui.hcal = el.dataset.v; render(); },
   hMonth(el) { const v = +el.dataset.v, [y, m] = ui.hmonth.split("-").map(Number); ui.hmonth = v ? new Date(Date.UTC(y, m - 1 + v, 1)).toISOString().slice(0, 7) : today().slice(0, 7); render(); },
   hSort() { ui.hSort = ui.hSort === "tag" ? "manual" : "tag"; lsSet("onward.hsort", ui.hSort); render(); },
@@ -2232,7 +2250,9 @@ const A = {
   },
   tap(el) {
     const s = set(), v = +el.dataset.v, lab = $("#tapLabel") ? $("#tapLabel").value : s.tap.label;
-    put({ ...s, tap: { label: lab, value: v === 0 ? 0 : Math.max(0, (s.tap.value || 0) + v) } });
+    const hb = s.tap.habit && db.recs[s.tap.habit] && !db.recs[s.tap.habit].del ? s.tap.habit : "";
+    put({ ...s, tap: { label: lab, habit: hb, value: v === 0 ? 0 : Math.max(0, (s.tap.value || 0) + v) } });
+    if (hb && v !== 0) tickHabit(hb, v, el);
     if (v === 1) { beep([700], 0.05); if (navigator.vibrate) navigator.vibrate(10); }
     render();
   },
@@ -2427,9 +2447,10 @@ const A = {
     done();
   },
   edTagAdd(el) {
-    const inp = $('#sheet [data-f="tags"]'), cur = inp.value.split(/[,\s]+/).map((x) => x.replace(/^#/, "").trim()).filter(Boolean);
+    const inp = $('#sheet [data-f="tags"]'), done_ = /[,\s]$/.test(inp.value), cur = inp.value.split(/[,\s]+/).map((x) => x.replace(/^#/, "").trim()).filter(Boolean);
+    if (!done_ && cur.length) cur.pop(); // the half-typed word is replaced by the chosen tag
     if (!cur.includes(el.dataset.v)) cur.push(el.dataset.v);
-    inp.value = cur.join(", ") + ", "; el.remove(); inp.focus();
+    inp.value = cur.join(", ") + ", "; el.hidden = true; inp.focus(); filterTagSug(inp);
   },
   hdTally(el) { readHd(); hd.tally = el.dataset.v === "1"; setBody(hdBody()); },
   hdMinus(el) {
@@ -2565,6 +2586,11 @@ const C = {
     setBody(edBody());
   },
   hdDur(el) { readHd(); hd._durC = el.value === "c"; setBody(hdBody()); const n = $("#hdDurN"); if (n) n.focus(); },
+  tapHab(el) {
+    const s = set(), id = el.value;
+    if (id && !db.recs[id].tally) { put({ ...db.recs[id], tally: true }); toast("That habit now counts every tap, with no daily limit."); }
+    put({ ...s, tap: { ...s.tap, habit: id } }); render();
+  },
   hcTag(el) { ui.hcTag = el.value; ui.hcal = "all"; render(); },
   edEst(el) { readForm(); ed.estC = el.value === "c"; setBody(edBody()); const n = $("#edEstN"); if (n) n.focus(); },
   edColor(el) { A.edColor(el); },
@@ -2605,6 +2631,7 @@ document.addEventListener("toggle", (e) => { if (e.target.id === "allSteps") ui.
 document.addEventListener("input", (e) => {
   if (e.target.id === "qa") $("#qap").textContent = quickPreview(e.target.value);
   if (e.target.id === "q") { ui.q = e.target.value; render(); }
+  if (e.target.dataset && e.target.dataset.f === "tags") filterTagSug(e.target);
   if (e.target.id === "fpQ") $("#fpList").innerHTML = fpList(e.target.value.trim().toLowerCase());
   if (e.target.id === "hdName" && hd) { hd.name = e.target.value; $("#hdSug").innerHTML = sugHtml(); }
   if (ed && e.target.dataset.f === "title" && $("#edSug")) { ed.it.title = e.target.value; $("#edSug").innerHTML = edSugHtml(); }
@@ -2715,7 +2742,25 @@ document.addEventListener("pointerup", (e) => tlEndDrag(e, false));
 document.addEventListener("pointercancel", (e) => tlEndDrag(e, true));
 document.addEventListener("touchmove", (e) => { if (tld && tld.on) e.preventDefault(); }, { passive: false });
 document.addEventListener("click", (e) => { if (Date.now() - tlEnd < 350) { e.stopPropagation(); e.preventDefault(); } }, true);
-document.addEventListener("contextmenu", (e) => { if (tld) e.preventDefault(); });
+document.addEventListener("contextmenu", (e) => { if (tld || (e.target.closest && e.target.closest(".row.task, .hrow:not(.dh)"))) e.preventDefault(); });
+// Hold a task or habit for a moment to get Edit / Delete.
+let lp = null, lpFired = false;
+document.addEventListener("pointerdown", (e) => {
+  const row = e.target.closest && e.target.closest(".row.task, .hrow:not(.dh)");
+  if (!row || row.classList.contains("done") || e.target.closest(".grip, .tick, .minus, .chk, .tlb") || ui.selecting || !$("#sheet").hidden || tld) return;
+  const x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
+  clearTimeout(lp && lp.t);
+  lp = { x0, y0, pid, t: setTimeout(() => {
+    lp = null; lpFired = true; buzz(15);
+    const hab = row.classList.contains("hrow"), r = db.recs[row.dataset.id];
+    if (!r) return;
+    openSheet(hab ? r.name : r.title, '<div class="f"><button class="btn" data-a="lpEdit" data-id="' + r.id + '" data-h="' + (hab ? 1 : 0) + '">Edit</button></div><div class="f"><button class="btn danger" data-a="lpDel" data-id="' + r.id + '" data-h="' + (hab ? 1 : 0) + '">Delete</button></div>', null, "Close");
+  }, 550) };
+});
+const lpCancel = (e) => { if (lp && (!e || e.pointerId === lp.pid)) { clearTimeout(lp.t); lp = null; } };
+document.addEventListener("pointermove", (e) => { if (lp && e.pointerId === lp.pid && Math.hypot(e.clientX - lp.x0, e.clientY - lp.y0) > 8) lpCancel(e); });
+document.addEventListener("pointerup", (e) => { if (lpFired) { lpFired = false; tlEnd = Date.now(); } lpCancel(e); });
+document.addEventListener("pointercancel", lpCancel);
 function commitOrder(ids) { ids.forEach((id, n) => { const h = db.recs[id]; if (h && h.ord !== n) put({ ...h, ord: n }); }); }
 function moveHabit(id, d) {
   const ids = habits().map((h) => h.id), i = ids.indexOf(id), j = i + d;
@@ -2727,7 +2772,7 @@ document.addEventListener("pointerdown", (e) => {
   const g = e.target.closest && e.target.closest(".grip");
   if (!g || drag) return;
   e.preventDefault();
-  const row = g.closest(".hrow");
+  const row = g.closest(".hrow, .row");
   try { g.setPointerCapture(e.pointerId); } catch (err) {}
   drag = { row, y: e.clientY, pid: e.pointerId };
   row.classList.add("dragging");
@@ -2738,8 +2783,8 @@ document.addEventListener("pointermove", (e) => {
   const row = drag.row, list = row.parentElement, main = $("#main"), r = main.getBoundingClientRect();
   let dy = e.clientY - drag.y;
   const next = row.nextElementSibling, prev = row.previousElementSibling;
-  if (next && next.classList.contains("hrow") && dy > next.offsetHeight / 2) { list.insertBefore(next, row); drag.y += next.offsetHeight; dy -= next.offsetHeight; }
-  else if (prev && prev.classList.contains("hrow") && dy < -prev.offsetHeight / 2) { list.insertBefore(row, prev); drag.y -= prev.offsetHeight; dy += prev.offsetHeight; }
+  if (next && next.matches(".hrow, .row") && dy > next.offsetHeight / 2) { list.insertBefore(next, row); drag.y += next.offsetHeight; dy -= next.offsetHeight; }
+  else if (prev && prev.matches(".hrow, .row") && dy < -prev.offsetHeight / 2) { list.insertBefore(row, prev); drag.y -= prev.offsetHeight; dy += prev.offsetHeight; }
   row.style.transform = "translateY(" + dy + "px)";
   // Nudge the page along when the finger nears the top or bottom edge.
   const edge = e.clientY < r.top + 50 ? -12 : e.clientY > r.bottom - 50 ? 12 : 0;
@@ -2747,10 +2792,11 @@ document.addEventListener("pointermove", (e) => {
 });
 function endDrag(e) {
   if (!drag || (e.pointerId != null && e.pointerId !== drag.pid)) return;
-  const row = drag.row, ids = $$(".hrow", row.parentElement).map((x) => x.dataset.id);
+  const row = drag.row, habit = row.classList.contains("hrow"), ids = $$(habit ? ".hrow" : ".row", row.parentElement).map((x) => x.dataset.id);
   row.style.transform = ""; row.classList.remove("dragging");
   drag = null;
-  commitOrder(ids); render();
+  if (habit) commitOrder(ids); else ids.forEach((id, n) => { const r = db.recs[id]; if (r && r.tord !== n) put({ ...r, tord: n }); });
+  render();
 }
 document.addEventListener("pointerup", endDrag);
 document.addEventListener("pointercancel", endDrag);
