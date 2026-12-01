@@ -642,7 +642,7 @@ function timeline(list, k, force) {
   const o = O(), PX = 1.15, ev = [];
   for (const x of list) {
     if (x.it.allDay) continue;
-    const d = loc(x.occ, o), m = d.getUTCHours() * 60 + d.getUTCMinutes(), len = Math.max(38, Math.min(x.it.kind === "event" ? x.it.dur || 60 : x.it.est || 30, 1440 - m));
+    const d = loc(x.occ, o), m = d.getUTCHours() * 60 + d.getUTCMinutes(), len = Math.max(52, Math.min(x.it.kind === "event" ? x.it.dur || 60 : x.it.est || 30, 1440 - m));
     ev.push({ x, m, len });
   }
   if (!ev.length && !force) return "";
@@ -656,7 +656,7 @@ function timeline(list, k, force) {
   for (let m = lo; m <= hi; m += 60) h += '<span class="tlh" style="top:' + Math.round((m - lo) * PX) + 'px">' + ((m / 60) % 12 || 12) + (m / 60 < 12 || m / 60 === 24 ? " AM" : " PM") + "</span>";
   for (const e of ev) {
     const it = e.x.it, col = taskCol(it), t = fmtTime(e.x.occ, o);
-    h += '<div class="tlb' + (it.done ? " done" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0" style="top:' + Math.round((e.m - lo) * PX) + "px;height:" + Math.max(26, Math.round(e.len * PX) - 2) + "px;left:" + (100 * e.lane) / lanes + "%;width:calc(" + 100 / lanes + "% - 4px);--c:" + esc(col) + '">' + (it.icon ? '<span class="tlk ev">' + iconHtml(it.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(it.title) + "</b><span>" + t + (real(it) ? " · " + dur(real(it)) : "") + "</span></div>" + (it.kind === "task" ? taskTick(it, "tick sm") : "") + '<i class="tlr" data-id="' + it.id + '" aria-hidden="true"></i></div>';
+    h += '<div class="tlb' + (it.done ? " done" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 2) + "px;height:" + Math.max(56, Math.round(e.len * PX) - 4) + "px;left:calc(" + (100 * e.lane) / lanes + "% + 3px);width:calc(" + 100 / lanes + "% - 8px);--c:" + esc(col) + '">' + (it.icon ? '<span class="tlk ev">' + iconHtml(it.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(it.title) + "</b><span>" + t + (real(it) ? " · " + dur(real(it)) : "") + "</span></div>" + (it.kind === "task" ? taskTick(it, "tick sm") : "") + '<i class="tlr" data-id="' + it.id + '" aria-hidden="true"></i></div>';
   }
   if (nowM >= lo && nowM <= hi) h += '<div class="tlnow" style="top:' + Math.round((nowM - lo) * PX) + 'px"></div>';
   return h + "</div>";
@@ -1728,13 +1728,13 @@ function settingsBody() {
     '<details class="card grp"><summary>My day and the timer</summary><div class="r2"><div><span class="lab">Day starts</span>' + pickField("time", 'data-s="dayStart"', s.dayStart, "Day starts") + '</div><div><span class="lab">Day ends</span>' + pickField("time", 'data-s="dayEnd"', s.dayEnd, "Day ends") + '</div></div>' +
     '<p class="hint" style="margin-top:6px">Sets the “left today” bar on the Today tab.</p><span class="lab" style="margin-top:12px">Chime while a timer runs</span><select class="in" data-s="chime">' + opts([[0, "Off"], [5, "Every 5 min"], [10, "Every 10 min"], [15, "Every 15 min"]], s.chime) + "</select></details>" +
 
-    '<details class="card grp"><summary>Look and sound</summary><span class="lab">Theme</span><select class="in" data-s="theme">' + opts([["auto", "Match my device"], ["light", "Light"], ["dark", "Dark"]], s.theme) + "</select>" +
+    '<details class="card grp"><summary>Look and sound</summary><span class="lab">Theme</span><select class="in" data-s="theme">' + opts([["auto", "Match my device"], ["light", "Light"], ["cream", "Cream"], ["beige", "Beige"], ["dark", "Dark"]], s.theme) + "</select>" +
     '<span class="lab" style="margin-top:12px">Accent colour</span><div class="accents">' + ACCENTS.map((a) => { const open = topLevel() >= a[2], on = (s.accent || "teal") === a[0];
       return '<button class="acc" data-a="accent" data-v="' + a[0] + '"' + (open ? "" : " disabled") + ' aria-pressed="' + on + '" aria-label="' + a[1] + (open ? "" : ", unlocks at level " + a[2]) + '"><i style="background:' + a[3] + '"></i><span>' + a[1] + "</span><em>" + (open ? (on ? "In use" : "Unlocked") : "🔒 Level " + a[2]) + "</em></button>"; }).join("") + "</div>" +
     '<p class="hint" style="margin-top:6px">You are level ' + game().L + ". New colours unlock as you level up.</p>" +
     '<span class="lab" style="margin-top:12px">Sounds</span><select class="in" data-s="sound">' + opts([["1", "On"], ["", "Off"]], s.sound ? "1" : "") + "</select>" +
     '<span class="lab" style="margin-top:12px">Vibration</span><select class="in" data-s="haptic">' + opts([["1", "On"], ["", "Off"]], s.haptic !== false ? "1" : "") + "</select>" +
-    '<span class="lab" style="margin-top:12px">Background</span><select class="in" data-s="bg">' + opts([["", "Calm (default)"], ["aurora", "Aurora"], ["sunset", "Sunset"], ["forest", "Forest"], ["ocean", "Deep sea"], ["sand", "Sand"]], s.bg || "") + "</select></details>" +
+    '<span class="lab" style="margin-top:12px">Background glow</span><select class="in" data-s="bg">' + opts([["", "Calm (default)"], ["aurora", "Aurora"], ["sunset", "Sunset"], ["forest", "Forest"], ["ocean", "Deep sea"], ["sand", "Sand"]], s.bg || "") + "</select></details>" +
 
     '<details class="card grp"><summary>Bring in my Tally counter data</summary>' +
     '<p class="hint">Your tally tasks become habits here, with every past check-off and streak kept. Safe to run twice.</p>' +
