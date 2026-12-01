@@ -622,7 +622,7 @@ const habitRow = (h, m = {}) => {
     : m.grip ? '<span class="grip" aria-label="Drag to reorder ' + esc(h.name) + '" role="button" tabindex="0" data-id="' + h.id + '">' + GRIP + "</span>" : "";
   return '<div class="hrow" data-id="' + h.id + '">' + lead + '<span class="tico" style="--hc:' + esc(col) + '" data-a="habitOpen" data-id="' + h.id + '" role="button" tabindex="-1">' + (h.icon ? iconHtml(h.icon, 1) : "") + "</span>" +
     '<div class="rt" data-a="habitOpen" data-id="' + h.id + '" role="button" tabindex="0"><div class="ti">' + esc(h.name) + '</div><div class="me">' +
-    (st.cur ? "🔥 " + st.cur + " day" + (st.cur > 1 ? "s" : "") : "Start today") + (times.length ? " · " + esc(times.join(", ")) : "") +
+    (st.cur ? "🔥 " + st.cur + " day" + (st.cur > 1 ? "s" : "") : "Start today") + (times.length ? " · " + esc(times.join(", ")) : "") + (h.dur ? " · ⏱ " + dur(h.dur) : "") +
     (h.tag && !m.noTag ? ' · <span class="tag">#' + esc(h.tag) + "</span>" : "") + "</div></div>" +
     (n > 0 && freq > 1 ? '<button class="minus" data-a="habitMinus" data-id="' + h.id + '" aria-label="Undo one">−</button>' : "") +
     (m.selecting ? "" : '<button class="tick" style="--hc:' + esc(col) + ";--ik:" + inkOn(col) + '" data-a="habit" data-id="' + h.id + '" aria-pressed="' + full + '" aria-label="' + (full ? "Undo " : "Check off ") + esc(h.name) + '">' + (freq > 1 && !full ? "<b>" + n + "/" + freq + "</b>" : "") + "</button>") + "</div>";
@@ -1625,6 +1625,8 @@ function hdBody() {
     (tags.length ? '<div class="chips" style="margin-top:8px">' + tags.map((t) => '<button class="chip" data-a="hdTag" data-v="' + esc(t) + '">#' + esc(t) + "</button>").join("") + "</div>" : "") + "</div>" +
     '<div class="f"><label>Times per day</label><div class="stepper"><button data-a="hdFreq" data-v="-1" aria-label="Fewer times">−</button><b>' + freq + '</b><button data-a="hdFreq" data-v="1" aria-label="More times">+</button><span class="hint">' +
     (freq === 1 ? "Once a day" : "Tap " + freq + " times to finish the day") + "</span></div></div>" +
+    '<div class="f"><label>Takes about</label><select class="in" data-f="dur" data-c="hdDur" aria-label="How long it takes">' + opts([[0, "Not set"]].concat([...new Set([5, 10, 15, 20, 30, 45, 60, 90, 120, ...(hd.dur ? [+hd.dur] : [])])].sort((a, b) => a - b).map((n) => [n, dur(n)]), [["c", "Custom…"]]), hd._durC ? "c" : +hd.dur || 0) + "</select>" +
+    (hd._durC ? '<input class="in" style="margin-top:8px" type="number" min="1" max="1440" inputmode="numeric" data-f="durN" id="hdDurN" placeholder="Minutes" value="' + (hd.dur || "") + '" aria-label="Your own duration in minutes">' : "") + "</div>" +
     '<div class="f"><label>Colour</label>' + swatches("hdColor", hd.color) + "</div>" +
     '<div class="f"><label>Reminders</label>' + hd.rems.map((t, i) => '<div class="r2" style="margin-bottom:8px;align-items:center">' + pickField("time", 'data-f="rem" data-i="' + i + '"', t, "Reminder " + (i + 1)) +
       '<button class="x" data-a="hdRemDel" data-i="' + i + '" aria-label="Remove reminder ' + (i + 1) + '">×</button></div>').join("") +
@@ -1638,7 +1640,8 @@ function readHd() {
   if (!hd) return;
   for (const el of $$("#sheet [data-f]")) {
     const f = el.dataset.f, v = el.value.trim();
-    if (f === "rem") hd.rems[+el.dataset.i] = v; else if (f === "icon") hd.icon = firstGrapheme(v); else hd[f] = v;
+    if (f === "dur") { if (v !== "c") hd.dur = +v; } else if (f === "durN") hd.dur = +v || 0;
+    else if (f === "rem") hd.rems[+el.dataset.i] = v; else if (f === "icon") hd.icon = firstGrapheme(v); else hd[f] = v;
   }
 }
 function saveHabit() {
@@ -1648,7 +1651,8 @@ function saveHabit() {
   if (!h.name) return;
   if (h.isNew && !h.icon && !h._iconSet) h.icon = suggestIcons(h.name)[0] || "";
   h.rems = h.rems.filter(Boolean).sort().slice(0, h.freq || 1);
-  delete h.isNew; delete h._em; delete h._iconSet; delete h._ai;
+  h.dur = +h.dur || 0; if (!h.dur) delete h.dur;
+  delete h.isNew; delete h._durC; delete h._em; delete h._iconSet; delete h._ai;
   put(h);
 }
 const swatches = (a, cur) => PAL.map(([name, cols]) => '<div class="swl">' + name + '</div><div class="sw">' + cols.map((c) => '<button data-a="' + a + '" data-v="' + c + '" style="background:' + c +
@@ -2511,6 +2515,7 @@ const C = {
     }
     setBody(edBody());
   },
+  hdDur(el) { readHd(); hd._durC = el.value === "c"; setBody(hdBody()); const n = $("#hdDurN"); if (n) n.focus(); },
   edEst(el) { readForm(); ed.estC = el.value === "c"; setBody(edBody()); const n = $("#edEstN"); if (n) n.focus(); },
   edColor(el) { A.edColor(el); },
   edList(el) { readForm(); ed.newList = el.value === "__new"; setBody(edBody()); const n = $("#edNewList"); if (n) n.focus(); },
@@ -2608,26 +2613,41 @@ function tlStart(e) {
   const rail = (blk || rz) ? e.target.closest(".tl") : $(".tl");
   if (!rail) return;
   const touch = e.pointerType === "touch";
-  tld = { mode: rz ? "size" : blk ? "move" : "tray", el: blk || trc, rail, id: (rz || blk || trc).dataset.id, x0: e.clientX, y0: e.clientY, on: false, pid: e.pointerId, top0: blk ? parseFloat(blk.style.top) : 0, h0: blk ? parseFloat(blk.style.height) : 0, timer: 0 };
+  tld = { mode: rz ? "size" : blk ? "move" : "tray", el: blk || trc, rail, id: (rz || blk || trc).dataset.id, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, sc0: $("#main").scrollTop, on: false, pid: e.pointerId, top0: blk ? parseFloat(blk.style.top) : 0, h0: blk ? parseFloat(blk.style.height) : 0, timer: 0 };
   if (touch && tld.mode !== "size") { const t0 = tld; t0.timer = setTimeout(() => { if (tld === t0) { t0.armed = true; navigator.vibrate && buzz(15); t0.el.classList.add("lift"); } }, 320); } else tld.armed = true;
+}
+// Positions the dragged thing from the last pointer position, allowing for how far the page has scrolled since the drag began.
+function tlApply() {
+  const t = tld, dy = t.ly - t.y0 + ($("#main").scrollTop - t.sc0);
+  if (t.mode === "move") t.el.style.top = Math.max(0, t.top0 + dy) + "px";
+  else if (t.mode === "size") t.el.style.height = Math.max(22, t.h0 + dy) + "px";
+  else { t.ghost.style.left = t.lx + 8 + "px"; t.ghost.style.top = t.ly - 14 + "px"; const r = t.rail.getBoundingClientRect(); t.over = t.ly >= r.top && t.ly <= r.bottom; t.ghost.classList.toggle("ok", t.over); }
+}
+// Keeps the page moving while a finger or the mouse sits near the top or bottom edge.
+function tlScroll() {
+  if (!tld || !tld.on) return;
+  const main = $("#main"), r = main.getBoundingClientRect(), y = tld.ly, zone = 90;
+  const v = y > r.bottom - zone ? Math.min(24, (y - (r.bottom - zone)) / 3 + 4) : y < r.top + zone ? -Math.min(24, (r.top + zone - y) / 3 + 4) : 0;
+  if (v) { main.scrollTop += v; tlApply(); }
+  tld.raf = requestAnimationFrame(tlScroll);
 }
 function tlMove(e) {
   if (!tld || e.pointerId !== tld.pid) return;
+  tld.lx = e.clientX; tld.ly = e.clientY;
   const dy = e.clientY - tld.y0, dx = e.clientX - tld.x0;
   if (!tld.on) {
     if (Math.hypot(dx, dy) < 6) return;
     if (!tld.armed) { clearTimeout(tld.timer); tld = null; return; }
     tld.on = true; tld.el.classList.add("lift"); document.body.classList.add("tldrag");
     if (tld.mode === "tray") { const g = tld.ghost = tld.el.cloneNode(true); g.classList.add("ghostchip"); document.body.appendChild(g); }
+    tld.raf = requestAnimationFrame(tlScroll);
   }
   e.preventDefault();
-  if (tld.mode === "move") tld.el.style.top = Math.max(0, tld.top0 + dy) + "px";
-  else if (tld.mode === "size") tld.el.style.height = Math.max(22, tld.h0 + dy) + "px";
-  else { tld.ghost.style.left = e.clientX + 8 + "px"; tld.ghost.style.top = e.clientY - 14 + "px"; const r = tld.rail.getBoundingClientRect(); tld.over = e.clientY >= r.top && e.clientY <= r.bottom; tld.ghost.classList.toggle("ok", tld.over); }
+  tlApply();
 }
 function tlEndDrag(e, cancel) {
   if (!tld || (e && e.pointerId !== tld.pid)) return;
-  const t = tld; tld = null; clearTimeout(t.timer);
+  const t = tld; tld = null; clearTimeout(t.timer); cancelAnimationFrame(t.raf);
   t.el.classList.remove("lift"); document.body.classList.remove("tldrag"); if (t.ghost) t.ghost.remove();
   if (!t.on) { if (t.stale) render(); return; }
   tlEnd = Date.now();
