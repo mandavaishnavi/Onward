@@ -1,0 +1,12 @@
+{
+  "appId": "app.onward.mobile",
+  "appName": "Onward",
+  "webDir": "www",
+  "server": {
+    "url": "https://onward.manda-vaishnavi.workers.dev",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
