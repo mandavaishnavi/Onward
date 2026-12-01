@@ -63,6 +63,19 @@ export function step(ts, rep, off) {
       }
     }
   }
+  const H = d.getUTCHours(), Mi = d.getUTCMinutes();
+  if (rep.f === "m" && rep.doms && rep.doms.length) { // several dates in a month, e.g. the 1st and the 15th
+    const doms = rep.doms.slice().sort((a, b) => a - b), y = d.getUTCFullYear(), m = d.getUTCMonth(), cd = d.getUTCDate();
+    const at = (mm, dm) => Date.UTC(y, mm, Math.min(dm, new Date(Date.UTC(y, mm + 1, 0)).getUTCDate()), H, Mi) - off * MIN;
+    for (const dm of doms) if (Math.min(dm, new Date(Date.UTC(y, m + 1, 0)).getUTCDate()) > cd) return at(m, dm);
+    return at(m + n, doms[0]);
+  }
+  if (rep.f === "y" && rep.dates && rep.dates.length) { // several dates in a year, e.g. 2 Jan and 2 Mar
+    const ds = rep.dates.map((x) => x.split("-").map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1]), y = d.getUTCFullYear(), cm = d.getUTCMonth() + 1, cd = d.getUTCDate();
+    const at = (yy, x) => Date.UTC(yy, x[0] - 1, Math.min(x[1], new Date(Date.UTC(yy, x[0], 0)).getUTCDate()), H, Mi) - off * MIN;
+    for (const x of ds) if (x[0] > cm || (x[0] === cm && Math.min(x[1], new Date(Date.UTC(y, x[0], 0)).getUTCDate()) > cd)) return at(y, x);
+    return at(y + n, ds[0]);
+  }
   const dom = rep.dom || d.getUTCDate();
   const y = d.getUTCFullYear(), m = d.getUTCMonth() + n * (rep.f === "y" ? 12 : 1);
   const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
@@ -97,6 +110,20 @@ export function occFrom(it, off, from) {
   while ((cur < from || repSkipped(it, cur, off)) && g++ < 4000) cur = step(cur, it.rep, off);
   return repOver(it, cur, off) ? null : cur;
 }
+export const ord = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
+// Makes a repeat safe to use, e.g. when it came from the AI. Returns null if it is nonsense.
+export function cleanRep(r) {
+  if (!r || !["d", "w", "m", "y"].includes(r.f)) return null;
+  const ints = (a, lo, hi) => [...new Set((Array.isArray(a) ? a : []).map(Number).filter((x) => Number.isInteger(x) && x >= lo && x <= hi))].sort((a, b) => a - b);
+  const out = { f: r.f, n: Math.min(99, Math.max(1, Math.floor(Number(r.n)) || 1)) };
+  if (r.f === "w") { const d = ints(r.days, 0, 6); if (d.length) out.days = d; }
+  if (r.f === "m") { const d = ints(r.doms, 1, 31); if (d.length) out.doms = d; }
+  if (r.f === "y") {
+    const d = [...new Set((Array.isArray(r.dates) ? r.dates : []).map(String).filter((x) => { const m = /^(\d{2})-(\d{2})$/.exec(x); return m && +m[1] >= 1 && +m[1] <= 12 && +m[2] >= 1 && +m[2] <= 31; }))].sort();
+    if (d.length) out.dates = d;
+  }
+  return out;
+}
 export function repText(rep) {
   if (!rep) return "";
   const n = rep.n || 1;
@@ -106,6 +133,8 @@ export function repText(rep) {
     return (n > 1 ? "Every " + n + " weeks on " : "Weekly on ") + rep.days.slice().sort().map((x) => WD[x]).join(", ");
   }
   const unit = { d: "day", w: "week", m: "month", y: "year" }[rep.f];
+  if (rep.f === "m" && rep.doms && rep.doms.length) return (n > 1 ? "Every " + n + " months" : "Monthly") + " on the " + rep.doms.slice().sort((a, b) => a - b).map(ord).join(", ");
+  if (rep.f === "y" && rep.dates && rep.dates.length) return (n > 1 ? "Every " + n + " years" : "Yearly") + " on " + rep.dates.slice().sort().map((x) => { const [m, d] = x.split("-").map(Number); return d + " " + MO[m - 1]; }).join(", ");
   return n > 1 ? "Every " + n + " " + unit + "s" : { d: "Daily", w: "Weekly", m: "Monthly", y: "Yearly" }[rep.f];
 }
 export function untilText(rep) {
