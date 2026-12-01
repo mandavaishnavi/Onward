@@ -349,9 +349,9 @@ button.stat span{color:var(--accent);font-weight:600}
 @media (min-width:900px){.hday{aspect-ratio:auto;height:52px}}
 
 /* swipe a task row */
-.row.swiping{position:relative;z-index:2;background:var(--card);transition:none}
-.row.swiping::before,.row.swiping::after{position:absolute;top:50%;transform:translateY(-50%);font-weight:700;font-size:14.5px;white-space:nowrap}
-.row.swiping::before{content:"✓ Done";right:calc(100% + 16px);color:var(--accent)}
+.row.swiping,.hrow.swiping{position:relative;z-index:2;background:var(--card);transition:none}
+.row.swiping::before,.row.swiping::after,.hrow.swiping::before{position:absolute;top:50%;transform:translateY(-50%);font-weight:700;font-size:14.5px;white-space:nowrap}
+ .row.swiping::before,.hrow.swiping::before{content:"✓ Done";right:calc(100% + 16px);color:var(--accent)}
 .row.swiping::after{content:"Tomorrow →";left:calc(100% + 16px);color:var(--late)}
 .row[data-sw="done"]{background:var(--soft)}
 .row[data-sw="later"]{background:var(--gold-bg)}
@@ -658,7 +658,7 @@ html[data-bg] #nav,html[data-bg] #top{background:color-mix(in srgb,var(--card) 7
 @media (max-width:899px){#nav{border-radius:0 0 22px 22px;border-top:0;box-shadow:0 -6px 18px -10px rgba(20,35,50,.25)}}
 #top .dot{display:none}#top .dot.err,#top .dot.off{display:block;opacity:1}
 #top .dot.off{background:var(--gold)}
-.row,.hrow{position:relative;overflow:hidden}
+.row,.hrow{position:relative}
 .wave{position:absolute;inset:0;overflow:hidden;pointer-events:none;border-radius:inherit;z-index:3}
 .wvin{position:absolute;top:0;bottom:0;right:0;width:calc(100% + 28px);display:flex;transform:translateX(100%);animation:wvgo .52s cubic-bezier(.45,.1,.25,1) forwards}
 .wvs{width:28px;height:100%;flex:none;fill:color-mix(in srgb,var(--wc) 34%,transparent)}
@@ -671,3 +671,21 @@ details.st{margin-bottom:24px}
 details.st summary{font-weight:650}
 details.st .ln:first-of-type{margin-top:4px}
 .nowc .back{display:block;margin:0 0 8px;font-weight:600}
+
+/* v6: ticks at the right everywhere, list dropdown, tag suggestions */
+.quest .qt{order:1}.quest .qd{order:2}
+.sub input[type=text]{order:1}.sub .x{order:2}.sub .chk{order:3}.sub .btn{order:2}
+.hrow.dh{cursor:pointer}
+.tagsug{display:none;margin-top:8px}
+.f:focus-within .tagsug{display:flex}
+.ldrop{margin-bottom:0}
+.ldrop .ldot,.ldlist .ldot{width:14px;height:14px;border-radius:99px;flex:none;display:inline-block}
+.ldot.none{background:transparent;border:2px dashed var(--muted)}
+.ldrop .pt{flex:1;text-align:left}
+.ldlist{margin-top:8px}
+
+.tagsel{width:auto;max-width:48%;padding:4px 8px;font-size:13px;float:right;margin-top:-4px}
+.tick.tally b{font-size:12px}
+.tick.tally[aria-pressed="true"]::after{transform:translate(-50%,-62%) rotate(-45deg) scale(0)}
+.tick.tally b{color:var(--ik,#fff);z-index:2;font-size:12px}
+.tick.tally:not([aria-pressed="true"]) b{color:var(--hc,var(--accent))}

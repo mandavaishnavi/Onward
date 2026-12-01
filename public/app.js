@@ -72,6 +72,8 @@ const inkOn = (hex) => (lumOf(hex) > 0.3 ? "#18212B" : "#FFFFFF");
 const calColor = (hex) => { if (!/^#[0-9a-f]{3,8}$/i.test(String(hex))) return "#71C0B6"; const L = lumOf(hex); return L > 0.85 ? "#C5CDD5" : L < 0.03 ? "#56626F" : hex; };
 const blend = (top, under, a) => { const A = rgbOf(top), B = rgbOf(under); return "#" + [0, 1, 2].map((i) => pad(Math.round(B[i] + (A[i] - B[i]) * a).toString(16))).join(""); };
 const cssHex = (name, dflt) => { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return /^#[0-9a-f]{6}$/i.test(v) ? v : dflt; };
+// The average of some colours: how a day made of several lists and habits gets its own tint.
+const mixCols = (a) => a.reduce((c, x, i) => (i ? blend(x, c, 1 / (i + 1)) : x), "");
 // A day's colour deepens with how much of it is done, from a faint wash to the full colour.
 function shade(base, lv) {
   if (lv <= 0) return null;
@@ -205,15 +207,17 @@ function tagGroups(list) {
 const applies = (h, k) => k >= dayKey(h.created || 0, O()) || !!(h.done || {})[k];
 // How done a day is across the given habits.
 function dayInfo(list, k) {
-  let applicable = 0, complete = 0, partial = 0;
+  let applicable = 0, complete = 0, partial = 0, score = 0;
   for (const c of list) {
     if (!applies(c, k)) continue;
     applicable++;
     const n = (c.done || {})[k] || 0, f = c.freq || 1;
-    if (n >= f) complete++; else if (n > 0) partial += n / f;
+    if (c.tally) { const v = n / tallyMax(c); if (n >= f) complete++; partial += v - (n >= f ? 1 : 0); score += v; }
+    else if (n >= f) { complete++; score++; } else if (n > 0) partial += n / f;
   }
-  return { applicable, complete, ratio: applicable ? complete / applicable : 0, frac: applicable ? (complete + partial) / applicable : 0, full: applicable > 0 && complete === applicable };
+  return { applicable, complete, ratio: applicable ? score / applicable : 0, frac: applicable ? (complete + partial) / applicable : 0, full: applicable > 0 && complete === applicable };
 }
+const tallyMax = (c) => Math.max(1, ...Object.values(c.done || {}).map(Number));
 const dayLevel = (info) => (info.applicable > 1 ? info.ratio : info.frac);
 // Current streak counts back from today, or from yesterday while today is still unfinished.
 function calStats(list) {
@@ -357,13 +361,13 @@ function tickHabit(id, d, el) {
     if (l) del(l.id);
   };
   if (d < 0) return undo();
-  if ((done[k] || 0) >= freq) return freq === 1 ? undo() : toast("Already complete for today. Use − to undo one.");
+  if (!h.tally && (done[k] || 0) >= freq) return freq === 1 ? undo() : toast("Already complete for today. Use − to undo one.");
   const before = game().L;
   done[k] = (done[k] || 0) + 1;
   put({ ...h, done });
-  const xp = 5 + (done[k] >= freq ? 5 : 0);
+  const xp = h.tally && done[k] > freq ? 1 : 5 + (done[k] >= freq ? 5 : 0);
   put({ id: "l" + uid(), type: "log", k: "habit", ref: id, title: h.name, at: Date.now(), xp });
-  celebrate(xp, el, before, done[k] >= freq);
+  celebrate(xp, el, before, h.tally ? done[k] === freq : done[k] >= freq);
 }
 
 // "call mom tomorrow 5pm #home !high every week" -> fields
@@ -624,8 +628,8 @@ const habitRow = (h, m = {}) => {
     '<div class="rt" data-a="habitOpen" data-id="' + h.id + '" role="button" tabindex="0"><div class="ti">' + esc(h.name) + '</div><div class="me">' +
     (st.cur ? "🔥 " + st.cur + " day" + (st.cur > 1 ? "s" : "") : "Start today") + (times.length ? " · " + esc(times.join(", ")) : "") + (h.dur ? " · ⏱ " + dur(h.dur) : "") +
     (h.tag && !m.noTag ? ' · <span class="tag">#' + esc(h.tag) + "</span>" : "") + "</div></div>" +
-    (n > 0 && freq > 1 ? '<button class="minus" data-a="habitMinus" data-id="' + h.id + '" aria-label="Undo one">−</button>' : "") +
-    (m.selecting ? "" : '<button class="tick" style="--hc:' + esc(col) + ";--ik:" + inkOn(col) + '" data-a="habit" data-id="' + h.id + '" aria-pressed="' + full + '" aria-label="' + (full ? "Undo " : "Check off ") + esc(h.name) + '">' + (freq > 1 && !full ? "<b>" + n + "/" + freq + "</b>" : "") + "</button>") + "</div>";
+    (n > 0 && (freq > 1 || h.tally) ? '<button class="minus" data-a="habitMinus" data-id="' + h.id + '" aria-label="Undo one">−</button>' : "") +
+    (m.selecting ? "" : '<button class="tick' + (h.tally ? " tally" : "") + '" style="--hc:' + esc(col) + ";--ik:" + inkOn(col) + '" data-a="habit" data-id="' + h.id + '" aria-pressed="' + full + '" aria-label="' + (h.tally ? "Add one to " : full ? "Undo " : "Check off ") + esc(h.name) + '">' + (h.tally ? "<b>" + (n || "+") + "</b>" : freq > 1 && !full ? "<b>" + n + "/" + freq + "</b>" : "") + "</button>") + "</div>";
 };
 // Manual order, or grouped under tag headings that fold away.
 function habitList(hs, m = {}) {
@@ -652,7 +656,7 @@ function timeline(list, k, force) {
   for (const e of ev) { let l = ends.findIndex((t) => t <= e.m); if (l < 0) l = ends.length; ends[l] = e.m + e.len; e.lane = l; }
   const lanes = ends.length, nd = loc(Date.now(), o), nowM = k === today() ? nd.getUTCHours() * 60 + nd.getUTCMinutes() : -1;
   let lo = Math.floor(Math.min(...ev.map((e) => e.m)) / 60) * 60, hi = Math.max(lo + 120, Math.ceil(Math.max(...ev.map((e) => e.m + e.len)) / 60) * 60);
-  if (force) { lo = Math.min(ev.length ? lo : 480, 480); hi = Math.max(ev.length ? hi : 1200, 1200); }
+  if (force) { lo = Math.min(ev.length ? lo : 480, 480); hi = Math.max(ev.length ? hi : 1440, 1440); }
   let h = '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
   for (let m = lo; m <= hi; m += 60) h += '<span class="tlh" style="top:' + Math.round((m - lo) * PX) + 'px">' + ((m / 60) % 12 || 12) + (m / 60 < 12 || m / 60 === 24 ? " AM" : " PM") + "</span>";
   for (const e of ev) {
@@ -838,12 +842,15 @@ function doneByDay() {
 function dayScore(k, hs, tdone, map) {
   const hi = k <= today() && hs.length ? dayInfo(hs, k) : null, d = (tdone[k] || []).length;
   const hTot = hi ? hi.applicable : 0, hDone = hi ? hi.frac * hi.applicable : 0, todo = (map[k] || []).filter((x) => x.it.kind === "task" && !x.it.done).length, tot = hTot + d + todo;
-  return { tot, got: d + (hi ? hi.complete : 0), lv: tot ? (hDone + d) / tot : 0 };
+  const cols = (tdone[k] || []).map((x) => { const r = db.recs[x.ref]; return r && r.type === "item" ? taskCol(r) : cssHex("--accent", "#12594F"); });
+  if (k <= today()) for (const c of hs) if (applies(c, k) && ((c.done || {})[k] || 0) > 0) cols.push(calColor(c.color));
+  return { tot, got: d + (hi ? hi.complete : 0), lv: tot ? (hDone + d) / tot : 0, col: mixCols(cols) };
 }
 const hdRow = (c, k, act) => {
-  const n = (c.done || {})[k] || 0, f = c.freq || 1, col = calColor(c.color);
-  return '<div class="hrow dh" data-a="' + act + '" data-id="' + c.id + '" role="button" tabindex="0"><span class="hbtn sm' + (n >= f ? " full" : "") + '" style="--hc:' + col + (n >= f ? ";color:" + inkOn(col) : "") + '">' + (n >= f ? "✓" : n || "") + "</span>" +
-    '<div class="rt"><div class="ti">' + iconHtml(c.icon) + esc(c.name) + "</div>" + (c.tag ? '<div class="me">#' + esc(c.tag) + "</div>" : "") + "</div>" + (f > 1 ? '<span class="hint">' + n + "/" + f + "</span>" : "") + "</div>";
+  const n = (c.done || {})[k] || 0, f = c.freq || 1, col = calColor(c.color), full = n >= f;
+  return '<div class="hrow dh" data-a="habitEdit" data-id="' + c.id + '" role="button" tabindex="0"><span class="tico sm" style="--hc:' + esc(col) + '">' + (c.icon ? iconHtml(c.icon, 1) : "") + "</span>" +
+    '<div class="rt"><div class="ti">' + esc(c.name) + "</div>" + (c.tag ? '<div class="me">#' + esc(c.tag) + "</div>" : "") + "</div>" +
+    (c.tally && n > 0 ? '<button class="minus" data-a="hdMinus" data-k="' + k + '" data-id="' + c.id + '" aria-label="Take one off">−</button>' : "") + '<button class="tick sm' + (c.tally ? " tally" : "") + '" style="--hc:' + esc(col) + ";--ik:" + inkOn(col) + '" data-a="' + act + '" data-id="' + c.id + '" aria-pressed="' + full + '" aria-label="Change ' + esc(c.name) + ' for this day">' + (c.tally ? "<b>" + (n || "+") + "</b>" : f > 1 && !full ? "<b>" + n + "/" + f + "</b>" : "") + "</button></div>";
 };
 // The picked day: events, what is still to do, habits, and what got done.
 function dayPanel(k, map, hs, tdone) {
@@ -857,7 +864,7 @@ function dayPanel(k, map, hs, tdone) {
   if (tl) h += '<div class="sec">Timeline</div><div class="card tlc">' + tl + "</div>";
   if (events.length) h += sec("Events", events.length) + rows(events);
   if (todo.length) h += sec("To do", todo.length) + rows(todo);
-  if (here.length) h += sec("Habits", here.filter((c) => habitDone(c, k)).length + "/" + here.length) + list(here.map((c) => hdRow(c, k, "calHab"))) + '<p class="hint" style="margin:6px 4px 0">Tap a habit to change it for this day.</p>';
+  if (here.length) h += sec("Habits", here.filter((c) => habitDone(c, k)).length + "/" + here.length) + list(here.map((c) => hdRow(c, k, "calHab"))) + '<p class="hint" style="margin:6px 4px 0">Tap the circle to change a habit for this day.</p>';
   if (dn.length) h += sec("Done", dn.length) + list(dn.map((l) => { const r = db.recs[l.ref], open = r && !r.del;
     return '<div class="row done"' + (open ? ' data-a="edit" data-id="' + l.ref + '" role="button" tabindex="0"' : "") + '><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + fmtTime(l.at, o) + (l.xp ? " · +" + l.xp + " XP" : "") + "</div></div>" + doneTick(l) + "</div>"; }));
   return h || '<div class="card empty">🌤️ Nothing on this day.</div>';
@@ -882,7 +889,7 @@ function vCal() {
   const tdone = doneByDay(), base = cssHex("--accent", "#12594F");
   h += '<div class="grid">' + WD.map((d) => '<div class="dow">' + d + "</div>").join("");
   for (let i = 0; i < 42; i++) {
-    const k = addDays(startK, i), arr = (map[k] || []).filter((x) => !x.it.done), cls = ["day"], sc = dayScore(k, hs, tdone, map), sh = shade(base, sc.lv);
+    const k = addDays(startK, i), arr = (map[k] || []).filter((x) => !x.it.done), cls = ["day"], sc = dayScore(k, hs, tdone, map), sh = shade(sc.col || base, sc.lv);
     if (i >= 28 && i % 7 === 0 && k.slice(0, 7) !== ui.month) break;
     if (k.slice(0, 7) !== ui.month) cls.push("out");
     if (k === t) cls.push("today");
@@ -893,16 +900,24 @@ function vCal() {
       arr.slice(0, 3).map((x) => '<span class="mini">' + esc(x.it.title) + "</span>").join("") + "</button>";
   }
   h += "</div>";
-  h += '<div class="legend"><span>0%</span><i style="background:linear-gradient(90deg,' + shade(base, 0.01).bg + "," + base + ')"></i><span>100%</span></div>' +
-    '<p class="hint" style="margin-top:6px">A day gets deeper the more of its tasks and habits are done. Tap a day to see them.</p>';
+  const lb = dayScore(ui.sel, hs, tdone, map).col || base;
+  h += '<div class="legend"><span>0%</span><i style="background:linear-gradient(90deg,' + shade(lb, 0.01).bg + "," + lb + ')"></i><span>100%</span></div>' +
+    '<p class="hint" style="margin-top:6px">Each day takes the colour of what was done on it, and gets deeper the more is done. A day gets deeper the more of its tasks and habits are done. Tap a day to see them.</p>';
   h += '<div class="sec">' + fmtDay(keyTs(ui.sel, o), o, Date.now()) + '<button data-a="calAdd" data-v="' + ui.sel + '">+ Event</button></div>' +
     quickAdd("Add on this day…") + '<div style="height:8px"></div>' + dayPanel(ui.sel, map, hs, tdone);
   return h;
 }
 
 // Which habits the habit calendar is showing: all, one tag, or a single habit.
-function calPick() {
+// The habits the calendar tabs offer: the tag picked above the list, else the tag picked in the dropdown, else everything.
+function hcVisible() {
   const all = habits();
+  if (ui.hFilter) { const f = all.filter((x) => tagKey(x.tag) === ui.hFilter); if (f.length) return f; }
+  if (ui.hcTag) { const f = all.filter((x) => tagKey(x.tag) === ui.hcTag); if (f.length) return f; ui.hcTag = ""; }
+  return all;
+}
+function calPick() {
+  const all = hcVisible();
   if (ui.hcal.startsWith("tag:")) { const v = all.filter((h) => tagKey(h.tag) === ui.hcal.slice(4)); if (v.length) return { list: v, single: null }; }
   else if (ui.hcal !== "all") { const h = all.find((x) => x.id === ui.hcal); if (h) return { list: [h], single: h }; }
   ui.hcal = "all";
@@ -911,23 +926,24 @@ function calPick() {
 function hCal() {
   const { list, single } = calPick(), st = calStats(list), t = today(), [y, m] = ui.hmonth.split("-").map(Number);
   const lead = new Date(ui.hmonth + "-01T00:00:00Z").getUTCDay(), dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const base = single ? calColor(single.color) : cssHex("--accent", "#12594F");
+  const base = single ? calColor(single.color) : mixCols(list.map((c) => calColor(c.color))) || cssHex("--accent", "#12594F");
+  const vis = hcVisible(), tagOpts = tagGroups(habits()).filter((g) => g.key), filt = ui.hFilter || ui.hcTag;
   const chip = (id, label) => '<button class="chip" data-a="hcal" data-v="' + esc(id) + '" aria-pressed="' + (ui.hcal === id) + '">' + esc(label) + "</button>";
-  let h = '<div class="sec">Days</div><div class="chips scroll" id="hcalChips">' + chip("all", "All habits") +
-    tagGroups(habits()).map((g) => (g.key ? chip("tag:" + g.key, "#" + g.label) : "") + g.tasks.map((c) => chip(c.id, c.name || "Untitled")).join("")).join("") + "</div>";
+  let h = '<div class="sec">Days' + (!ui.hFilter && tagOpts.length ? '<select class="in tagsel" data-c="hcTag" aria-label="Show only one tag in these tabs"><option value="">All tags</option>' + tagOpts.map((g) => '<option value="' + esc(g.key) + '"' + (ui.hcTag === g.key ? " selected" : "") + ">#" + esc(g.label) + "</option>").join("") + "</select>" : "") + '</div><div class="chips scroll" id="hcalChips">' + chip("all", filt ? "All #" + ((tagOpts.find((g) => g.key === filt) || {}).label || filt) : "All habits") +
+    tagGroups(vis).map((g) => (g.key ? chip("tag:" + g.key, "#" + g.label) : "") + g.tasks.map((c) => chip(c.id, c.name || "Untitled")).join("")).join("") + "</div>";
   h += '<div class="stats s3">' + [["Current streak", st.cur], ["Max streak", st.best], ["Days completed", st.days]].map((x) => '<div class="card stat"><b>' + x[1] + "</b><span>" + x[0] + "</span></div>").join("") + "</div>";
   h += '<div class="tallyrow">' + marks(st.total) + "<span>" + st.total + (st.total === 1 ? " check-off" : " check-offs") + "</span></div>";
   h += '<div class="calhead"><button class="btn ghost sm" data-a="hMonth" data-v="-1" aria-label="Previous month">‹</button><button class="mtitle" data-a="hMonth" data-v="0" aria-label="Jump to this month">' + MO[m - 1] + " " + y +
     '</button><button class="btn ghost sm" data-a="hMonth" data-v="1" aria-label="Next month">›</button></div>';
   h += '<div class="grid">' + WD.map((d) => '<div class="dow">' + d[0] + "</div>").join("") + "<span></span>".repeat(lead);
   for (let d = 1; d <= dim; d++) {
-    const k = ui.hmonth + "-" + pad(d), lv = dayLevel(dayInfo(list, k)), sh = shade(base, lv);
+    const k = ui.hmonth + "-" + pad(d), lv = dayLevel(dayInfo(list, k)), dcol = single ? "" : mixCols(list.filter((c) => applies(c, k) && ((c.done || {})[k] || 0) > 0).map((c) => calColor(c.color))), sh = shade(dcol || base, lv);
     h += '<button class="hday' + (k === t ? " today" : "") + '" ' + (k > t ? "disabled" : 'data-a="habitDay" data-v="' + k + '"') + (sh ? ' style="background:' + sh.bg + ";color:" + sh.ink + '"' : "") +
       ' aria-label="' + k + (lv > 0 ? ", " + Math.round(lv * 100) + " percent done" : "") + '">' + d + "</button>";
   }
   h += "</div>";
-  if (!single || (single.freq || 1) > 1) h += '<div class="legend"><span>0%</span><i style="background:linear-gradient(90deg,' + shade(base, 0.01).bg + "," + base + ')"></i><span>100%</span></div>';
-  h += '<p class="hint" style="margin-top:8px">' + (single ? ((single.freq || 1) > 1 ? "Tap a day to add a check-off. After the last one it clears. Paler days are partly done." : "Tap a day to mark it done, tap again to clear it.")
+  if (!single || (single.freq || 1) > 1 || single.tally) h += '<div class="legend"><span>' + (single && single.tally ? "0" : "0%") + '</span><i style="background:linear-gradient(90deg,' + shade(base, 0.01).bg + "," + base + ')"></i><span>' + (single && single.tally ? tallyMax(single) : "100%") + "</span></div>";
+  h += '<p class="hint" style="margin-top:8px">' + (single && single.tally ? "Tap a day to add one. Days are shaded against your highest day so far (" + tallyMax(single) + ")." : single ? ((single.freq || 1) > 1 ? "Tap a day to add a check-off. After the last one it clears. Paler days are partly done." : "Tap a day to mark it done, tap again to clear it.")
     : "A day gets deeper the more of its habits are done. Tap a day to see which ones.") + "</p>";
   return h;
 }
@@ -966,11 +982,12 @@ function dayBody() {
       return hdRow(c, k, "dayCycle");
     }).join("") + "</div>";
   }
-  return h + (here.length ? '<p class="hint" style="margin-top:10px">Tap a habit to change it for this day.</p>' : "");
+  return h + (here.length ? '<p class="hint" style="margin-top:10px">Tap the circle to change a habit for this day.</p>' : "");
 }
 // One more check-off on a day; after the last one it clears. Today earns XP, past days are just corrections.
 function cycleDay(id, k, el) {
   const h = db.recs[id], n = (h.done || {})[k] || 0, f = h.freq || 1;
+  if (h.tally) { if (k === today()) tickHabit(id, 1, el); else put({ ...h, done: { ...(h.done || {}), [k]: n + 1 } }); return; }
   if (k === today()) { if (n < f) tickHabit(id, 1, el); else for (let i = 0; i < n; i++) tickHabit(id, -1); return; }
   const dn = { ...(h.done || {}) };
   if (n + 1 > f) delete dn[k]; else dn[k] = n + 1;
@@ -1508,9 +1525,22 @@ function durBlock() {
     (custom ? '<input class="in" style="margin-top:8px" type="number" min="1" max="14400" inputmode="numeric" data-f="durN" data-c="edDurN" placeholder="Minutes" value="' + cur + '" aria-label="Length in minutes">' : "") +
     '<div class="r2" style="margin-top:8px;align-items:center"><span class="hint" style="flex:none">Ends on</span>' + pickField("date", 'data-f="ek" data-c="edEnd"', dayKey(en, o), "End date") + pickField("time", 'data-f="et" data-c="edEnd"', hhmm(en), "End time") + "</div>";
 }
+// Tags already in use, shown while the Tags field is focused. Tapping one adds it.
+function tagSug(it) {
+  const all = {}, mine = it.tags || [];
+  for (const i of items()) for (const t of i.tags || []) all[t] = (all[t] || 0) + 1;
+  const list = Object.keys(all).filter((t) => !mine.includes(t)).sort((a, b) => all[b] - all[a] || a.localeCompare(b)).slice(0, 14);
+  return list.length ? '<div class="chips tagsug" aria-label="Your tags">' + list.map((t) => '<button class="chip" data-a="edTagAdd" data-v="' + esc(t) + '">#' + esc(t) + "</button>").join("") + "</div>" : "";
+}
+// List picker that shows each list's colour (a plain dropdown cannot).
+function listDrop(it) {
+  const L = listOf(it), dot = (c) => '<i class="ldot" style="background:' + esc(c) + '"></i>', opt = (v, label, c, on) => '<button class="vopt" data-a="edListPick" data-v="' + esc(v) + '" aria-pressed="' + on + '">' + (c ? dot(c) : '<i class="ldot none"></i>') + "<span>" + esc(label) + "</span></button>";
+  return '<button class="pickbtn ldrop" data-a="edListOpen" aria-expanded="' + !!ed.lOpen + '" aria-haspopup="listbox">' + (ed.newList ? '<i class="ldot none"></i><span class="pt"><b>New list…</b></span>' : (L ? dot(L.color) : '<i class="ldot none"></i>') + '<span class="pt"><b>' + esc(L ? L.name : "Inbox") + '</b></span>') + '<span class="chev">' + (ed.lOpen ? "▾" : "›") + "</span></button>" +
+    (ed.lOpen ? '<div class="vopts ldlist" role="listbox">' + opt("", "Inbox", "", !L && !ed.newList) + lists().map((l) => opt(l.id, l.name, l.color, !ed.newList && it.list === l.id)).join("") + '<button class="vopt" data-a="edListPick" data-v="__new"><span>+ New list…</span></button></div>' : "");
+}
 function edBody() {
   const it = ed.it, t = today(), ev = it.kind === "event", wk = ed.rs === "w" || (ed.rs === "c" && ed.cu === "w");
-  return '<input class="in title" data-f="title" list="names" autocomplete="off" placeholder="' + (ev ? "What’s happening?" : "What needs doing?") + '" value="' + esc(it.title) + '"' + (ed.isNew ? " autofocus" : "") + ">" +
+  return (!ev && !ed.isNew ? '<button class="btn soft" style="width:100%;margin-bottom:10px" data-a="edNow">▶ Work on this now (timer)</button>' : "") + '<input class="in title" data-f="title" list="names" autocomplete="off" placeholder="' + (ev ? "What’s happening?" : "What needs doing?") + '" value="' + esc(it.title) + '"' + (ed.isNew ? " autofocus" : "") + ">" +
     '<div style="margin-top:10px">' + iconPicker(it.icon, edSugHtml(), "edIcon", "edIconAi", "edIconMore", ed.icMore, "edSug") + "</div>" +
     (ev ? "" : '<div class="f"><input class="in" data-f="step" placeholder="Tiniest first step (optional), e.g. “open the doc”" value="' + esc(it.step || "") + '" aria-label="First tiny step"></div>') +
     '<div class="f chips">' + chipBtn("edKind", "task", "Task", !ev) + chipBtn("edKind", "event", "Event", ev) + "</div>" +
@@ -1533,17 +1563,16 @@ function edBody() {
     warn([...new Set(it.rem.flatMap((r) => r.ch))]) + "</div>" +
     (ev ? "" : '<div class="f"><label>If I ignore it</label><select class="in" data-f="nag" aria-label="Keep nudging">' + opts([[0, "Remind once"], [5, "Nudge every 5 min until done (up to 5 times)"], [10, "Nudge every 10 min until done (up to 5 times)"], [30, "Nudge every 30 min until done (up to 5 times)"]], it.nag || 0) + "</select></div>") +
     '<div class="f"><span class="lab">Colour</span>' + (listOf(it) ? '<p class="hint" style="margin:0"><i class="ldot" style="background:' + esc(listOf(it).color) + '"></i>Follows the list colour. Choose Inbox to pick your own.</p>' :
-      '<div class="sw">' + COLORS.map((c) => '<button data-a="edColor" data-v="' + c + '" style="background:' + c + '" aria-pressed="' + (c.toLowerCase() === String(it.color || "").toLowerCase()) + '" aria-label="Colour ' + c + '"></button>').join("") + '</div><label class="custom"><input type="color" data-c="edColor" value="' + (/^#[0-9a-f]{6}$/i.test(it.color || "") ? it.color : "#71C0B6") + '" aria-label="Custom colour"><span class="hint">or pick your own</span></label>' + (it.color ? '<button class="btn ghost sm" data-a="edColorOff">Use default</button>' : "")) + "</div>" +
-    '<div class="f"><span class="lab">List</span><select class="in" data-f="list" data-c="edList" aria-label="List">' + opts([["", "Inbox"]].concat(lists().map((l) => [l.id, l.name]), [["__new", "+ New list…"]]), ed.newList ? "__new" : it.list) + "</select></div>" +
+      swatches("edColor", it.color || "") + (it.color ? '<button class="btn ghost sm" data-a="edColorOff" style="margin-top:8px">Use default</button>' : "")) + "</div>" +
+    '<div class="f"><span class="lab">List</span>' + listDrop(it) + "</div>" +
     (ed.newList ? '<div class="r2" style="margin-top:8px"><input class="in" id="edNewList" type="text" autocomplete="off" placeholder="Name of the new list" aria-label="Name of the new list"><button class="btn" style="flex:none" data-a="edListAdd">Create</button></div>' : "") +
     (ev ? "" : '<div class="f"><label>Priority</label><div class="chips">' + ["None", "Low", "Medium", "High"].map((l, i) => chipBtn("edPri", i, l, (it.pri || 0) === i)).join("") + "</div></div>" +
       '<div class="f"><label>Energy it needs</label><div class="chips">' + [["", "Not set"], ["low", "Low"], ["med", "Medium"], ["high", "High"]].map(([v, l]) => chipBtn("edEn", v, l, (it.energy || "") === v)).join("") + "</div></div>") +
-    '<div class="f"><label>Tags</label><input class="in" data-f="tags" placeholder="home, study" value="' + esc((it.tags || []).join(", ")) + '" aria-label="Tags, separated by commas"></div>' +
+    '<div class="f"><label>Tags</label><input class="in" data-f="tags" placeholder="home, study" value="' + esc((it.tags || []).join(", ")) + '" aria-label="Tags, separated by commas">' + tagSug(it) + "</div>" +
     (ev ? "" : '<div class="f"><label>Subtasks</label>' + it.subs.map((s, i) => '<div class="sub"><button class="chk" data-a="subT" data-i="' + i + '" aria-pressed="' + !!s.d + '" aria-label="Toggle subtask"></button><input class="in" type="text" data-f="sub" data-i="' + i + '" value="' + esc(s.t) + '" aria-label="Subtask"><button class="x" data-a="subDel" data-i="' + i + '" aria-label="Remove subtask">×</button></div>').join("") +
       '<div class="sub"><input class="in" type="text" id="subNew" data-f="subNew" placeholder="Add a step, then press Enter" aria-label="New subtask"><button class="btn soft sm" data-a="subAdd">Add</button></div>' +
       '<button class="btn ghost sm" data-a="edAi">✨ Suggest steps</button><div class="msg" id="edAiMsg"></div></div>') +
     (!ev && (it.left || it.spent) ? '<div class="f"><label>Where I left off</label><input class="in" data-f="left" value="' + esc(it.left || "") + '" aria-label="Where I left off">' + "</div>" : "") +
-    (!ev && !ed.isNew ? '<button class="btn soft" style="width:100%;margin-top:6px" data-a="edNow">▶ Work on this now (timer)</button>' : "") +
     (!ev && !ed.isNew ? '<div class="f"><label>Add time I focused</label><div class="chips">' + [15, 30, 60].map((n) => '<button class="chip" data-a="edTime" data-v="' + n + '">+' + n + " min</button>").join("") + '</div><div class="r2 bin"><input class="in" id="edTimeN" inputmode="numeric" placeholder="Other, in minutes" aria-label="Minutes focused"><button class="btn sm" data-a="edTime" data-v="c">Add</button></div><p class="hint" style="margin-top:6px">For work you did without the timer, including after the task is ticked off. It counts toward your focus minutes, XP and guess vs. tracked.' + (it.spent ? " Tracked so far: " + dur(it.spent / 60) + "." : "") + "</p></div>" : "") +
     '<div class="f"><label>Notes</label><textarea class="in" data-f="notes" aria-label="Notes">' + esc(it.notes || "") + "</textarea></div>" +
     '<div class="f r2"><button class="btn" data-a="closeSheet">Save</button>' + (ed.isNew ? '<button class="btn ghost" data-a="cancelSheet">Cancel</button>' : '<button class="btn danger" data-a="delItem">Delete</button>') + "</div>" +
@@ -1625,6 +1654,7 @@ function hdBody() {
     (tags.length ? '<div class="chips" style="margin-top:8px">' + tags.map((t) => '<button class="chip" data-a="hdTag" data-v="' + esc(t) + '">#' + esc(t) + "</button>").join("") + "</div>" : "") + "</div>" +
     '<div class="f"><label>Times per day</label><div class="stepper"><button data-a="hdFreq" data-v="-1" aria-label="Fewer times">−</button><b>' + freq + '</b><button data-a="hdFreq" data-v="1" aria-label="More times">+</button><span class="hint">' +
     (freq === 1 ? "Once a day" : "Tap " + freq + " times to finish the day") + "</span></div></div>" +
+    '<div class="f"><label>Counting</label><div class="chips">' + chipBtn("hdTally", "0", "Daily check-off", !hd.tally) + chipBtn("hdTally", "1", "Tally counter", !!hd.tally) + '</div><p class="hint" style="margin-top:6px">' + (hd.tally ? "Every tap adds one, with no daily limit. Your calendar shades each day against your highest day so far." : "Check it off once, or the number of times you set above.") + "</p></div>" +
     '<div class="f"><label>Takes about</label><select class="in" data-f="dur" data-c="hdDur" aria-label="How long it takes">' + opts([[0, "Not set"]].concat([...new Set([5, 10, 15, 20, 30, 45, 60, 90, 120, ...(hd.dur ? [+hd.dur] : [])])].sort((a, b) => a - b).map((n) => [n, dur(n)]), [["c", "Custom…"]]), hd._durC ? "c" : +hd.dur || 0) + "</select>" +
     (hd._durC ? '<input class="in" style="margin-top:8px" type="number" min="1" max="1440" inputmode="numeric" data-f="durN" id="hdDurN" placeholder="Minutes" value="' + (hd.dur || "") + '" aria-label="Your own duration in minutes">' : "") + "</div>" +
     '<div class="f"><label>Colour</label>' + swatches("hdColor", hd.color) + "</div>" +
@@ -1652,6 +1682,7 @@ function saveHabit() {
   if (h.isNew && !h.icon && !h._iconSet) h.icon = suggestIcons(h.name)[0] || "";
   h.rems = h.rems.filter(Boolean).sort().slice(0, h.freq || 1);
   h.dur = +h.dur || 0; if (!h.dur) delete h.dur;
+  if (!h.tally) delete h.tally;
   delete h.isNew; delete h._durC; delete h._em; delete h._iconSet; delete h._ai;
   put(h);
 }
@@ -2395,13 +2426,31 @@ const A = {
     toast("Skipped " + fmtDay(at, o, now) + (next != null ? ". Next: " + fmtDay(next, o, now) + "." : ". That was the last one."), () => put({ ...it }));
     done();
   },
+  edTagAdd(el) {
+    const inp = $('#sheet [data-f="tags"]'), cur = inp.value.split(/[,\s]+/).map((x) => x.replace(/^#/, "").trim()).filter(Boolean);
+    if (!cur.includes(el.dataset.v)) cur.push(el.dataset.v);
+    inp.value = cur.join(", ") + ", "; el.remove(); inp.focus();
+  },
+  hdTally(el) { readHd(); hd.tally = el.dataset.v === "1"; setBody(hdBody()); },
+  hdMinus(el) {
+    const id = el.dataset.id, k = el.dataset.k, h = db.recs[id];
+    if (k === today()) tickHabit(id, -1);
+    else { const dn = { ...(h.done || {}) }; if (dn[k] > 1) dn[k]--; else delete dn[k]; put({ ...h, done: dn }); }
+    checkQuests(); if (el.closest("#sheet")) setBody(dayBody()); else done();
+  },
+  edListOpen() { readForm(); ed.lOpen = !ed.lOpen; setBody(edBody()); },
+  edListPick(el) {
+    readForm(); const v = el.dataset.v;
+    if (v === "__new") ed.newList = true; else { ed.it.list = v; ed.newList = false; }
+    ed.lOpen = false; setBody(edBody()); const n = $("#edNewList"); if (n) n.focus();
+  },
   edListAdd() {
     const name = $("#edNewList").value.trim();
     if (!name) return;
     readForm();
     const same = lists().find((l) => l.name.toLowerCase() === name.toLowerCase());
     ed.it.list = same ? same.id : put({ id: uid(), type: "list", name, color: COLORS[lists().length % COLORS.length], ord: Date.now() }).id;
-    ed.newList = false; setBody(edBody());
+    ed.newList = false; ed.lOpen = false; setBody(edBody());
   },
   edShelf() { readForm(); ed.it.shelf = 1; ed.dk = ""; ed.tm = ""; ed.rs = ""; ed.it.rem = []; setBody(edBody()); },
   shToday(el) { const it = db.recs[el.dataset.id]; put({ ...it, shelf: 0, at: startToday(), allDay: true }); shelfAnswered(); toast("On today’s list. One small step is enough."); done(); },
@@ -2516,6 +2565,7 @@ const C = {
     setBody(edBody());
   },
   hdDur(el) { readHd(); hd._durC = el.value === "c"; setBody(hdBody()); const n = $("#hdDurN"); if (n) n.focus(); },
+  hcTag(el) { ui.hcTag = el.value; ui.hcal = "all"; render(); },
   edEst(el) { readForm(); ed.estC = el.value === "c"; setBody(edBody()); const n = $("#edEstN"); if (n) n.focus(); },
   edColor(el) { A.edColor(el); },
   edList(el) { readForm(); ed.newList = el.value === "__new"; setBody(edBody()); const n = $("#edNewList"); if (n) n.focus(); },
@@ -2659,6 +2709,7 @@ function tlEndDrag(e, cancel) {
   render();
 }
 document.addEventListener("pointerdown", tlStart);
+document.addEventListener("pointerdown", (e) => { if (e.target.closest && e.target.closest(".tagsug")) e.preventDefault(); });
 document.addEventListener("pointermove", tlMove, { passive: false });
 document.addEventListener("pointerup", (e) => tlEndDrag(e, false));
 document.addEventListener("pointercancel", (e) => tlEndDrag(e, true));
@@ -2715,8 +2766,8 @@ function postpone(id) {
 }
 let rsw = null;
 $("#main").addEventListener("touchstart", (e) => {
-  const row = e.target.closest(".row.task");
-  rsw = row && e.touches.length === 1 && $("#sheet").hidden ? { row, x: e.touches[0].clientX, y: e.touches[0].clientY, on: false, dx: 0 } : null;
+  const row = e.target.closest(".row.task, .hrow:not(.dh)");
+  rsw = row && !ui.selecting && !e.target.closest(".grip") && e.touches.length === 1 && $("#sheet").hidden ? { row, x: e.touches[0].clientX, y: e.touches[0].clientY, on: false, dx: 0 } : null;
 }, { passive: true });
 $("#main").addEventListener("touchmove", (e) => {
   if (!rsw) return;
@@ -2737,7 +2788,8 @@ const endRowSwipe = (commit) => {
   if (!on) return;
   row.classList.remove("swiping"); row.style.transform = ""; delete row.dataset.sw;
   if (!commit) return;
-  if (dx > 90) { toggleTask(row.dataset.id, row.querySelector(".tick")); done(); }
+  if (row.classList.contains("hrow")) { if (dx > 90) { tickHabit(row.dataset.id, 1, row.querySelector(".tick")); done(); } }
+  else if (dx > 90) { toggleTask(row.dataset.id, row.querySelector(".tick")); done(); }
   else if (dx < -90) postpone(row.dataset.id);
 };
 $("#main").addEventListener("touchend", () => endRowSwipe(true), { passive: true });
@@ -2747,7 +2799,7 @@ $("#main").addEventListener("touchcancel", () => endRowSwipe(false), { passive: 
 let sw = null;
 $("#main").addEventListener("touchstart", (e) => {
   const t = e.target;
-  sw = e.touches.length === 1 && $("#sheet").hidden && !drag && !ui.selecting && !t.closest(".chips.scroll, input, textarea, select, .grip, .row.task")
+  sw = e.touches.length === 1 && $("#sheet").hidden && !drag && !ui.selecting && !t.closest(".chips.scroll, input, textarea, select, .grip, .row.task, .hrow")
     ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
 }, { passive: true });
 $("#main").addEventListener("touchend", (e) => {
