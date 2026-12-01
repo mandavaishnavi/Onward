@@ -652,3 +652,22 @@ html[data-bg="forest"] body{background:linear-gradient(155deg,color-mix(in srgb,
 html[data-bg="ocean"] body{background:linear-gradient(155deg,color-mix(in srgb,#3C8CE1 42%,var(--paper)) 0%,color-mix(in srgb,#2CC5D4 36%,var(--paper)) 55%,color-mix(in srgb,#3F55C8 40%,var(--paper)) 100%) fixed}
 html[data-bg="sand"] body{background:linear-gradient(155deg,color-mix(in srgb,#E6B36A 42%,var(--paper)) 0%,color-mix(in srgb,#D9876A 36%,var(--paper)) 55%,color-mix(in srgb,#C9A56A 40%,var(--paper)) 100%) fixed}
 html[data-bg] #nav,html[data-bg] #top{background:color-mix(in srgb,var(--card) 70%,transparent)}
+
+/* v5: rounded bars, dot, wave, habit tick */
+#top{border-radius:0 0 26px 26px;background:color-mix(in srgb,var(--card) 80%,transparent);box-shadow:0 6px 18px -10px rgba(20,35,50,.25);padding-bottom:12px}
+@media (max-width:899px){#nav{border-radius:0 0 22px 22px;border-top:0;box-shadow:0 -6px 18px -10px rgba(20,35,50,.25)}}
+#top .dot{display:none}#top .dot.err,#top .dot.off{display:block;opacity:1}
+#top .dot.off{background:var(--gold)}
+.row,.hrow{position:relative;overflow:hidden}
+.wave{position:absolute;inset:0;overflow:hidden;pointer-events:none;border-radius:inherit;z-index:3}
+.wvin{position:absolute;top:0;bottom:0;right:0;width:calc(100% + 28px);display:flex;transform:translateX(100%);animation:wvgo .52s cubic-bezier(.45,.1,.25,1) forwards}
+.wvs{width:28px;height:100%;flex:none;fill:color-mix(in srgb,var(--wc) 34%,transparent)}
+.wvin i{flex:1;background:color-mix(in srgb,var(--wc) 34%,transparent)}
+@keyframes wvgo{to{transform:translateX(0)}}
+.tick b{position:absolute;inset:0;display:grid;place-items:center;font-size:10px;font-weight:700;color:var(--hc,var(--accent));letter-spacing:-.02em}
+.hrow .tico{cursor:pointer}
+.hrow .minus{margin-right:2px}
+details.st{margin-bottom:24px}
+details.st summary{font-weight:650}
+details.st .ln:first-of-type{margin-top:4px}
+.nowc .back{display:block;margin:0 0 8px;font-weight:600}

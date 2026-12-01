@@ -159,7 +159,7 @@ async function sync() {
   } catch (e) { setDot(e.status === 401 || e.status === 503 ? "err" : ""); }
   syncing = false;
 }
-function setDot(d) { dot = d; const el = $("#top .dot"); if (el) el.className = "dot " + d; }
+function setDot(d) { dot = d; const el = $("#top .dot"); if (el) el.className = "dot " + (key ? d : "off"); }
 
 // AI suggestions run on the server (Cloudflare Workers AI) and only when a suggest button is tapped.
 async function aiAsk(body) {
@@ -534,7 +534,7 @@ function bodyCard(m) {
   top = v != null ? "<b>" + bfmt(m, v) + '</b> <span class="muted">/ ' + bfmt(m, g) + (v >= g ? " ✓" : "") + "</span>" : '<span class="muted">Goal ' + bfmt(m, g) + " · not logged yet</span>";
   const wr = m === "water" ? wrem() : null, sub0 = wr && wr.on ? "Reminders " + wr.from + "–" + wr.to + ", every " + wr.every / 60 + " h" + ". " : "";
   const sub = sub0 + (logged ? "7 days: goal " + hit + " of " + logged + " logged" + (avg != null ? " · avg " + bfmt(m, avg) : "") : "");
-  if (m === "water") ctl = '<div class="r3"><button class="btn ghost sm" data-a="water" data-v="250">+250</button><button class="btn ghost sm" data-a="water" data-v="500">+500</button><button class="btn ghost sm" data-a="water" data-v="750">+750</button><button class="btn ghost sm" data-a="water" data-v="-250" aria-label="Undo 250 ml">−250</button></div>' +
+  if (m === "water") ctl = '<div class="r3"><button class="btn ghost sm" data-a="water" data-v="100">+100</button><button class="btn ghost sm" data-a="water" data-v="250">+250</button><button class="btn ghost sm" data-a="water" data-v="500">+500</button><button class="btn ghost sm" data-a="water" data-v="-100" aria-label="Undo 100 ml">−100</button></div>' +
     '<div class="r2 bin"><input class="in" id="bwaIn" inputmode="numeric" placeholder="Other amount, ml" aria-label="Other amount in ml"><button class="btn sm" data-a="water" data-v="custom">Add</button></div>';
   else if (m === "sleep") ctl = '<div class="r2 bin"><input class="in" id="bsIn" placeholder="Last night, e.g. 7:30 or 7.5" aria-label="Sleep last night"><button class="btn sm" data-a="bodyQuick" data-m="sleep">Save</button></div>';
   else ctl = '<div class="r2 bin"><input class="in" id="bpIn" inputmode="numeric" placeholder="Total so far today" aria-label="Steps today"><button class="btn sm" data-a="bodyQuick" data-m="steps">Save</button></div>';
@@ -547,9 +547,8 @@ function vBody() {
 const bodyToday = () => {
   const t = today(), p = [];
   const w = bodyVal(t, "water"), sl = bodyVal(t, "sleep"), st = bodyVal(t, "steps"), wt = bodyVal(t, "weight");
-  p.push("💧 " + (w != null ? nf(w) : "–"), "😴 " + (sl != null ? fmtSleep(sl) : "–"), "👣 " + (st != null ? nf(st) : "–"));
-  if (wt != null) p.push("⚖️ " + fmtW(wt));
-  return '<div class="card bdt"><button class="bdtl" data-a="tab" data-v="body" aria-label="Open the Body tab">' + p.join('<span class="dot"> · </span>') + ' <span class="muted">›</span></button><button class="btn soft sm" data-a="water" data-v="250" aria-label="Add 250 ml of water">+💧</button></div>';
+  p.push("💧 " + (w != null ? nf(w) : "–"));
+  return '<div class="card bdt"><button class="bdtl" data-a="tab" data-v="body" aria-label="Open the Body tab">' + p.join('<span class="dot"> · </span>') + ' <span class="muted">›</span></button><button class="btn soft sm" data-a="water" data-v="100" aria-label="Add 100 ml of water">+100 ml</button></div>';
 };
 function bodyHistBody(m) {
   const s = set(), g = s[BODY[m][2]], recs = Object.values(db.recs).filter((r) => r.type === "body" && !r.del && r[m] != null).sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, 40);
@@ -580,7 +579,7 @@ function waterRemHtml() {
 // ================= views =================
 const ui = { tab: "today", filter: "inbox", q: "", month: today().slice(0, 7), sel: today(), calMode: "month", showDone: false,
   hcal: "all", hmonth: today().slice(0, 7), hSort: lsGet("onward.hsort") === "tag" ? "tag" : "manual", hFilter: "", selecting: false, selected: {}, collapsed: {}, foRef: "" };
-const TABS = [["today", "Today"], ["tasks", "Tasks"], ["wins", "Quick wins", "Wins"], ["line", "Timeline", "Day"], ["cal", "Calendar", "Cal"], ["habits", "Habits"], ["body", "Body"], ["focus", "Now"]];
+const TABS = [["today", "Today"], ["tasks", "Tasks"], ["wins", "Quick wins", "Wins"], ["line", "Timeline", "Day"], ["cal", "Calendar", "Cal"], ["habits", "Habits"], ["body", "Body"], ["focus", "Focus"]];
 
 const taskCol = (it) => { const L = listOf(it); return L ? L.color : /^#[0-9a-f]{6}$/i.test(it.color || "") ? it.color : cssHex("--accent", "#12594F"); };
 const listOf = (it) => (it.list && db.recs[it.list] && !db.recs[it.list].del ? db.recs[it.list] : null);
@@ -615,16 +614,18 @@ function row(it, opt = {}) {
 }
 const quickAdd = (ph) => '<div class="card qa"><input id="qa" type="text" list="names" enterkeyhint="done" autocomplete="off" placeholder="' + esc(ph) +
   '" aria-label="Quick add"><button data-a="qaAdd" aria-label="Add">+</button></div><div class="qap" id="qap"></div>';
+// A ticked-off circle in the Done lists. Tapping it undoes the tick.
+const doneTick = (l) => { const r = db.recs[l.ref]; return r && !r.del && (l.k === "task" || l.k === "habit") ? '<button class="tick" style="--hc:var(--accent);--ik:var(--accent-ink)" data-a="untick" data-k="' + l.k + '" data-id="' + l.ref + '" aria-pressed="true" aria-label="Mark not done: ' + esc(l.title) + '"></button>' : '<span class="chk" aria-pressed="true"></span>'; };
 const habitRow = (h, m = {}) => {
   const k = today(), n = (h.done || {})[k] || 0, freq = h.freq || 1, full = n >= freq, st = habitStats(h), col = calColor(h.color), times = habitTimes(h);
   const lead = m.selecting ? '<button class="chk sq" data-a="hSelect" data-id="' + h.id + '" aria-pressed="' + !!ui.selected[h.id] + '" aria-label="Select ' + esc(h.name) + '"></button>'
     : m.grip ? '<span class="grip" aria-label="Drag to reorder ' + esc(h.name) + '" role="button" tabindex="0" data-id="' + h.id + '">' + GRIP + "</span>" : "";
-  return '<div class="hrow" data-id="' + h.id + '">' + lead + '<button class="hbtn' + (full ? " full" : "") + '" style="--hc:' + esc(col) + (full ? ";color:" + inkOn(col) : "") + '" data-a="habit" data-id="' + h.id +
-    '" aria-label="Check off ' + esc(h.name) + '">' + (h.icon ? iconHtml(h.icon, 1) : full ? "✓" : "") + (freq > 1 ? '<span class="cnt">' + n + "/" + freq + "</span>" : "") + "</button>" +
+  return '<div class="hrow" data-id="' + h.id + '">' + lead + '<span class="tico" style="--hc:' + esc(col) + '" data-a="habitOpen" data-id="' + h.id + '" role="button" tabindex="-1">' + (h.icon ? iconHtml(h.icon, 1) : "") + "</span>" +
     '<div class="rt" data-a="habitOpen" data-id="' + h.id + '" role="button" tabindex="0"><div class="ti">' + esc(h.name) + '</div><div class="me">' +
     (st.cur ? "🔥 " + st.cur + " day" + (st.cur > 1 ? "s" : "") : "Start today") + (times.length ? " · " + esc(times.join(", ")) : "") +
     (h.tag && !m.noTag ? ' · <span class="tag">#' + esc(h.tag) + "</span>" : "") + "</div></div>" +
-    (n > 0 && freq > 1 ? '<button class="minus" data-a="habitMinus" data-id="' + h.id + '" aria-label="Undo one">−</button>' : "") + "</div>";
+    (n > 0 && freq > 1 ? '<button class="minus" data-a="habitMinus" data-id="' + h.id + '" aria-label="Undo one">−</button>' : "") +
+    (m.selecting ? "" : '<button class="tick" style="--hc:' + esc(col) + ";--ik:" + inkOn(col) + '" data-a="habit" data-id="' + h.id + '" aria-pressed="' + full + '" aria-label="' + (full ? "Undo " : "Check off ") + esc(h.name) + '">' + (freq > 1 && !full ? "<b>" + n + "/" + freq + "</b>" : "") + "</button>") + "</div>";
 };
 // Manual order, or grouped under tag headings that fold away.
 function habitList(hs, m = {}) {
@@ -731,7 +732,7 @@ function vToday() {
   if (done.length) {
     const xp = done.reduce((n, l) => n + (l.xp || 0), 0);
     h += '<div class="sec">Done today <span class="n">' + done.length + " · +" + xp + ' XP</span><button data-a="toggleDone">' + (ui.showDone ? "Hide" : "Show") + "</button></div>";
-    if (ui.showDone) h += '<div class="card list">' + done.map((l) => '<div class="row done"><span class="chk" aria-pressed="true"></span><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + fmtTime(l.at, o) + " · +" + (l.xp || 0) + " XP</div></div></div>").join("") + "</div>";
+    if (ui.showDone) h += '<div class="card list">' + done.map((l) => '<div class="row done"><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + fmtTime(l.at, o) + " · +" + (l.xp || 0) + " XP</div></div>" + doneTick(l) + "</div>").join("") + "</div>";
   }
   if (!isRest) h += '<p class="hint restl"><button class="link" data-a="rest">Take a rest day</button> Keeps your streak safe. Two a week.</p>';
   h += bodyToday();
@@ -858,7 +859,7 @@ function dayPanel(k, map, hs, tdone) {
   if (todo.length) h += sec("To do", todo.length) + rows(todo);
   if (here.length) h += sec("Habits", here.filter((c) => habitDone(c, k)).length + "/" + here.length) + list(here.map((c) => hdRow(c, k, "calHab"))) + '<p class="hint" style="margin:6px 4px 0">Tap a habit to change it for this day.</p>';
   if (dn.length) h += sec("Done", dn.length) + list(dn.map((l) => { const r = db.recs[l.ref], open = r && !r.del;
-    return '<div class="row done"' + (open ? ' data-a="edit" data-id="' + l.ref + '" role="button" tabindex="0"' : "") + '><span class="chk" aria-pressed="true"></span><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + fmtTime(l.at, o) + (l.xp ? " · +" + l.xp + " XP" : "") + "</div></div></div>"; }));
+    return '<div class="row done"' + (open ? ' data-a="edit" data-id="' + l.ref + '" role="button" tabindex="0"' : "") + '><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + fmtTime(l.at, o) + (l.xp ? " · +" + l.xp + " XP" : "") + "</div></div>" + doneTick(l) + "</div>"; }));
   return h || '<div class="card empty">🌤️ Nothing on this day.</div>';
 }
 function vCal() {
@@ -1168,6 +1169,7 @@ function vFocus() {
   const o = O(), t = today(), start = startToday(), it = nowTask();
   let h = "", tail = "";
   if (!it) {
+    h += '<div class="card nowc"><p class="eyebrow">Right now</p><div class="inl"><input class="in" id="nwNew" type="text" autocomplete="off" placeholder="Something to do right now" aria-label="A quick task for right now"><button class="btn" data-a="nwNew">Start</button></div><p class="hint" style="margin-top:6px">No date or reminder. It is for this moment.</p></div>';
     const open = items().filter((i) => i.kind === "task" && !i.done && !i.shelf);
     if (!open.length) tail = '<div class="card nowc"><h1 class="step">Nothing on your list.</h1><p class="lede">Write down whatever is taking up space in your head. Sorting comes later.</p>' + dumpForm() + "</div>";
     else {
@@ -1186,7 +1188,7 @@ function vFocus() {
   } else {
     const subs = it.subs || [], n = subs.length, dn = subs.filter((x) => x.d).length, st = subs.find((x) => !x.d) || (!n && it.step ? { t: it.step } : null);
     const park = '<button class="link" data-a="nwPark">Not now</button>';
-    h += '<div class="card nowc"><p class="eyebrow">' + iconHtml(it.icon) + esc(it.title) + "</p>";
+    h += '<div class="card nowc"><button class="link back" data-a="nwBack">‹ Back</button><p class="eyebrow">' + iconHtml(it.icon) + esc(it.title) + "</p>";
     if (nw.why) h += '<p class="why">Picked because ' + esc(nw.why) + '. <button class="link" data-a="nwAnother">Pick another</button></p>';
     if (it.left) h += '<p class="leftoff"><b>Where you left off:</b> ' + esc(it.left) + "</p>";
     if (!st && !n) {
@@ -1235,7 +1237,7 @@ function drawTop() {
   $("#top").innerHTML = '<div class="grow"><h1>' + title + '</h1><div class="sub">' + (tmr || greet + " · " + TITLES[Math.min(g.L, TITLES.length) - 1]) + "</div></div>" +
     '<span class="pill fire" title="Day streak. ❄ are streak freezes that cover a missed day."><span class="flame">🔥</span> ' + g.streak + (g.freezes ? " · ❄" + g.freezes : "") + "</span>" +
     '<div class="lvl" title="' + g.xp + ' XP in total"><b>Lv ' + g.L + "<span>" + g.cur + "/" + g.need + '</span></b><div class="bar"><i style="width:' + Math.round((100 * g.cur) / g.need) + '%"></i></div></div>' +
-    '<button class="ib" data-a="settings" aria-label="Settings">' + ICON.gear + '<span class="dot ' + dot + '"></span></button>';
+    '<button class="ib" data-a="settings" aria-label="Settings">' + ICON.gear + '<span class="dot ' + (key ? dot : "off") + '"></span></button>';
 }
 // Names of current and past tasks and habits, offered while typing a name.
 function pastNames() {
@@ -1674,13 +1676,13 @@ function editList(id) {
 let cfg = null;
 const sMsg = (id, text, cls) => { const el = document.getElementById(id); if (el) { el.textContent = text; el.className = "msg " + (cls || ""); } };
 function statusHtml() {
-  if (!key) return '<div class="card grp st"><b>Reminder status</b><p class="warn">Sync is off. The server does not know about your reminders, so push, Telegram and email cannot be sent. Only the in-app alarm rings, and only while the app is open.</p></div>';
+  if (!key) return '<details class="card grp st"><summary>Reminder status</summary><p class="warn">Sync is off. The server does not know about your reminders, so push, Telegram and email cannot be sent. Only the in-app alarm rings, and only while the app is open.</p></details>';
   const c = cfg;
-  if (!c) return '<div class="card grp st"><b>Reminder status</b><p class="hint">Checking the server…</p></div>';
+  if (!c) return '<details class="card grp st"><summary>Reminder status</summary><p class="hint">Checking the server…</p></details>';
   const o = O(), ago = (ts) => { const sec = Math.max(0, Math.round((c.now - ts) / 1000)); return sec < 90 ? sec + " s ago" : sec < 5400 ? Math.round(sec / 60) + " min ago" : Math.round(sec / 3600) + " h ago"; };
   const ok = (good, text) => '<div class="ln"><span class="' + (good ? "good" : "bad") + '">' + (good ? "✓" : "✗") + "</span>" + text + "</div>";
   const names = { push: "Push", alarm: "Alarm", tg: "Telegram", email: "Email", error: "Error" };
-  let h = '<div class="card grp st"><b>Reminder status</b>' +
+  let h = '<details class="card grp st"><summary>Reminder status</summary>' +
     ok(c.lastTick && c.now - c.lastTick < 3 * MIN, c.lastTick ? "Reminder clock last ran " + ago(c.lastTick) + (c.now - c.lastTick < 3 * MIN ? "" : ". It should run every minute.") : "Reminder clock has never run. In Cloudflare, open the Worker > Settings > Trigger Events and check a Cron Trigger (* * * * *) is listed.") +
     ok(c.pushDevices > 0, "Push and Alarm: " + (c.pushDevices ? c.pushDevices + " device" + (c.pushDevices === 1 ? "" : "s") + " registered" : "no device registered. Tap “Turn on push + alarm here” below.")) +
     ok(c.tgChat, "Telegram: " + (c.tgChat ? "linked" : c.tgToken ? "token saved, chat not linked" : "not set up")) +
@@ -1688,13 +1690,20 @@ function statusHtml() {
     '<div class="ln"><span>•</span>' + c.queued + " reminder" + (c.queued === 1 ? "" : "s") + " queued" + (c.nextFire ? ", next " + fmtDay(c.nextFire, o, c.now) + " " + fmtTime(c.nextFire, o) : "") + "</div>";
   if ((c.sendLog || []).length) h += '<div class="swl">Recent deliveries</div>' + c.sendLog.map((l) => '<div class="ln sm"><span>' + fmtTime(l.at, o) + "</span><div><b>" + esc(l.title) + "</b><br>" +
     Object.keys(l.res || {}).map((k) => '<span class="' + (l.res[k] ? "bad" : "good") + '">' + (names[k] || k) + (l.res[k] ? " failed: " + esc(l.res[k]) : " sent") + "</span>").join("<br>") + "</div></div>").join("");
-  return h + '<button class="btn ghost sm" style="margin-top:10px" data-a="cfgRefresh">Refresh</button></div>';
+  return h + '<button class="btn ghost sm" style="margin-top:10px" data-a="cfgRefresh">Refresh</button></details>';
 }
 async function loadCfg() { if (!key) { cfg = null; return; } try { cfg = await api("/api/config"); } catch (e) {} }
 function settingsBody() {
   const s = set(), perm = "Notification" in window ? Notification.permission : "unsupported";
   const c = cfg || {};
-  return statusHtml() + '<details class="card grp"' + (key ? "" : " open") + "><summary>Sync between devices " + (key ? (dot === "err" ? "· key rejected" : "· connected") : "· off") + "</summary>" +
+  return '<details class="card grp"><summary>Look and sound</summary><span class="lab">Theme</span><select class="in" data-s="theme">' + opts([["auto", "Match my device"], ["light", "Light"], ["cream", "Cream"], ["beige", "Beige"], ["dark", "Dark"]], s.theme) + "</select>" +
+    '<span class="lab" style="margin-top:12px">Accent colour</span><div class="accents">' + ACCENTS.map((a) => { const open = topLevel() >= a[2], on = (s.accent || "teal") === a[0];
+      return '<button class="acc" data-a="accent" data-v="' + a[0] + '"' + (open ? "" : " disabled") + ' aria-pressed="' + on + '" aria-label="' + a[1] + (open ? "" : ", unlocks at level " + a[2]) + '"><i style="background:' + a[3] + '"></i><span>' + a[1] + "</span><em>" + (open ? (on ? "In use" : "Unlocked") : "🔒 Level " + a[2]) + "</em></button>"; }).join("") + "</div>" +
+    '<p class="hint" style="margin-top:6px">You are level ' + game().L + ". New colours unlock as you level up.</p>" +
+    '<span class="lab" style="margin-top:12px">Sounds</span><select class="in" data-s="sound">' + opts([["1", "On"], ["", "Off"]], s.sound ? "1" : "") + "</select>" +
+    '<span class="lab" style="margin-top:12px">Vibration</span><select class="in" data-s="haptic">' + opts([["1", "On"], ["", "Off"]], s.haptic !== false ? "1" : "") + "</select>" +
+    '<span class="lab" style="margin-top:12px">Background glow</span><select class="in" data-s="bg">' + opts([["", "Calm (default)"], ["aurora", "Aurora"], ["sunset", "Sunset"], ["forest", "Forest"], ["ocean", "Deep sea"], ["sand", "Sand"]], s.bg || "") + "</select></details>" +
+    '<details class="card grp"' + (key ? "" : " open") + "><summary>Sync between devices " + (key ? (dot === "err" ? "· key rejected" : "· connected") : "· off") + "</summary>" +
     '<p class="hint">Type the same key (your APP_KEY secret from Cloudflare) on your phone and laptop. Reminders need this to be on.</p>' +
     '<div class="r2" style="margin-top:8px"><input class="in" id="sKey" type="password" autocomplete="off" placeholder="Sync key" value="' + esc(key) + '"><button class="btn" style="flex:none" data-a="sKey">Save</button></div>' + (key ? '<div class="r2" style="margin-top:8px"><button class="btn ghost sm" data-a="syncNow">Sync now</button><button class="btn ghost sm" data-a="syncOff">Disconnect</button></div>' : "") + '<div class="msg" id="mKey"></div></details>' +
 
@@ -1728,13 +1737,7 @@ function settingsBody() {
     '<details class="card grp"><summary>My day and the timer</summary><div class="r2"><div><span class="lab">Day starts</span>' + pickField("time", 'data-s="dayStart"', s.dayStart, "Day starts") + '</div><div><span class="lab">Day ends</span>' + pickField("time", 'data-s="dayEnd"', s.dayEnd, "Day ends") + '</div></div>' +
     '<p class="hint" style="margin-top:6px">Sets the “left today” bar on the Today tab.</p><span class="lab" style="margin-top:12px">Chime while a timer runs</span><select class="in" data-s="chime">' + opts([[0, "Off"], [5, "Every 5 min"], [10, "Every 10 min"], [15, "Every 15 min"]], s.chime) + "</select></details>" +
 
-    '<details class="card grp"><summary>Look and sound</summary><span class="lab">Theme</span><select class="in" data-s="theme">' + opts([["auto", "Match my device"], ["light", "Light"], ["cream", "Cream"], ["beige", "Beige"], ["dark", "Dark"]], s.theme) + "</select>" +
-    '<span class="lab" style="margin-top:12px">Accent colour</span><div class="accents">' + ACCENTS.map((a) => { const open = topLevel() >= a[2], on = (s.accent || "teal") === a[0];
-      return '<button class="acc" data-a="accent" data-v="' + a[0] + '"' + (open ? "" : " disabled") + ' aria-pressed="' + on + '" aria-label="' + a[1] + (open ? "" : ", unlocks at level " + a[2]) + '"><i style="background:' + a[3] + '"></i><span>' + a[1] + "</span><em>" + (open ? (on ? "In use" : "Unlocked") : "🔒 Level " + a[2]) + "</em></button>"; }).join("") + "</div>" +
-    '<p class="hint" style="margin-top:6px">You are level ' + game().L + ". New colours unlock as you level up.</p>" +
-    '<span class="lab" style="margin-top:12px">Sounds</span><select class="in" data-s="sound">' + opts([["1", "On"], ["", "Off"]], s.sound ? "1" : "") + "</select>" +
-    '<span class="lab" style="margin-top:12px">Vibration</span><select class="in" data-s="haptic">' + opts([["1", "On"], ["", "Off"]], s.haptic !== false ? "1" : "") + "</select>" +
-    '<span class="lab" style="margin-top:12px">Background glow</span><select class="in" data-s="bg">' + opts([["", "Calm (default)"], ["aurora", "Aurora"], ["sunset", "Sunset"], ["forest", "Forest"], ["ocean", "Deep sea"], ["sand", "Sand"]], s.bg || "") + "</select></details>" +
+    
 
     '<details class="card grp"><summary>Bring in my Tally counter data</summary>' +
     '<p class="hint">Your tally tasks become habits here, with every past check-off and streak kept. Safe to run twice.</p>' +
@@ -1747,7 +1750,7 @@ function settingsBody() {
     '<details class="card grp"><summary>Bring in my Foothold data</summary><p class="hint">In Foothold, open Done > Settings > “Copy a backup”, then paste it here. Tasks, steps, guesses, tracked time and “where you left off” notes come across. Example tasks are skipped. Safe to run twice.</p>' +
     '<textarea class="in" id="sFh" style="margin-top:8px" placeholder="Paste the Foothold backup"></textarea><button class="btn" style="margin-top:8px" data-a="footholdPaste">Import</button><div class="msg" id="mFh"></div></details>' +
 
-    '<details class="card grp"><summary>Backup and reset</summary><div class="r2"><button class="btn ghost" data-a="exportData">Download backup</button><label class="btn ghost" style="cursor:pointer">Restore backup<input type="file" id="sFile" accept="application/json,.json" hidden></label></div><div class="r2" style="margin-top:12px"><button class="btn ghost sm" data-a="xpReset">Reset level and XP</button><button class="btn danger sm" data-a="erase">Erase everything</button></div><div class="msg" id="mBak"></div></details>';
+    '<details class="card grp"><summary>Backup and reset</summary><div class="r2"><button class="btn ghost" data-a="exportData">Download backup</button><label class="btn ghost" style="cursor:pointer">Restore backup<input type="file" id="sFile" accept="application/json,.json" hidden></label></div><div class="r2" style="margin-top:12px"><button class="btn ghost sm" data-a="xpReset">Reset level and XP</button><button class="btn danger sm" data-a="erase">Erase everything</button></div><div class="msg" id="mBak"></div></details>' + statusHtml();
 }
 async function openSettings() {
   openSheet("Settings", settingsBody(), null, "Close");
@@ -1961,6 +1964,18 @@ function ripple(el) {
   d.className = "rp"; d.style.left = p.x + "px"; d.style.top = p.y + "px";
   $("#fx").appendChild(d); setTimeout(() => d.remove(), 650);
 }
+// Colour sweeps across the row from right to left, then the tick is applied.
+let waving = false;
+function waveThen(el, col, fn) {
+  const host = el && el.closest && el.closest(".row,.hrow,.tlb");
+  if (!host || waving || matchMedia("(prefers-reduced-motion: reduce)").matches) return fn();
+  waving = true;
+  const w = document.createElement("div");
+  w.className = "wave"; w.style.setProperty("--wc", col);
+  w.innerHTML = '<div class="wvin"><svg class="wvs" viewBox="0 0 28 100" preserveAspectRatio="none" aria-hidden="true"><path d="M28 0H14C8 12 20 24 14 36S8 60 14 72S20 90 14 100H28z"/></svg><i></i></div>';
+  host.appendChild(w); buzz(8);
+  setTimeout(() => { waving = false; fn(); }, 540);
+}
 const buzz = (ms) => { if (set().haptic !== false && navigator.vibrate) navigator.vibrate(ms); };
 function celebrate(xp, el, levelBefore, big = true) {
   const p = spot(el); ripple(el);
@@ -2050,7 +2065,15 @@ const A = {
   pkClear() { if (pk) { pk.v = ""; closePick(); } },
   pkDone() { closePick(); },
   cancelSheet() { ed = hd = ld = null; closeSheet(true); },
-  toggle(el) { toggleTask(el.dataset.id, el); done(); },
+  toggle(el) {
+    const it = db.recs[el.dataset.id], go = () => { toggleTask(el.dataset.id, el); done(); };
+    if (it && !it.done) waveThen(el, taskCol(it), go); else go();
+  },
+  untick(el) {
+    const id = el.dataset.id;
+    if (el.dataset.k === "habit") tickHabit(id, -1); else untickTask(id);
+    toast("Marked not done."); done();
+  },
   edit(el) { editItem(el.dataset.id); },
   qaAdd() {
     const inp = $("#qa"), text = inp.value.trim();
@@ -2110,7 +2133,10 @@ const A = {
   calMode() { ui.calMode = ui.calMode === "month" ? "week" : "month"; render(); },
   calSel(el) { ui.sel = el.dataset.v; ui.month = ui.sel.slice(0, 7); render(); },
   calAdd(el) { editItem(null, { kind: "event", at: keyTs(el.dataset.v, O()) }); },
-  habit(el) { tickHabit(el.dataset.id, 1, el); done(); },
+  habit(el) {
+    const h = db.recs[el.dataset.id], n = (h && (h.done || {})[today()]) || 0, go = () => { tickHabit(el.dataset.id, 1, el); done(); };
+    if (h && n < (h.freq || 1) && n + 1 >= (h.freq || 1)) waveThen(el, calColor(h.color), go); else go();
+  },
   habitMinus(el) { tickHabit(el.dataset.id, -1); done(); },
   habitOpen(el) { if (ui.selecting) return A.hSelect(el); if (ui.tab === "habits") return editHabit(el.dataset.id); ui.hcal = el.dataset.id; ui.hmonth = today().slice(0, 7); setTab("habits", "fwd"); },
   hcal(el) { ui.hcal = el.dataset.v; render(); },
@@ -2220,6 +2246,13 @@ const A = {
     if (!subs.length && it.step) subs.push({ id: uid(), t: it.step, d: 0 });
     subs.splice(i < 0 ? 0 : i, 0, { id: uid(), t: v, d: 0 });
     put({ ...it, subs, step: "" }); np.panel = ""; np.stuck = ""; render();
+  },
+  nwBack() { nw = { id: "", why: "" }; saveNw(); np.panel = ""; np.stuck = ""; render(); },
+  nwNew() {
+    const el = $("#nwNew"), title = el ? el.value.trim() : "";
+    if (!title) { if (el) el.focus(); return; }
+    const it = put(newItem({ title, at: null, allDay: true, rem: [] }));
+    setNow(it.id, ""); render();
   },
   nwPark() { np.panel = "park"; render(); const e = $("#nwPark"); if (e) e.focus(); },
   nwParkGo() {
@@ -2529,6 +2562,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Enter" && (el.id === "hdName" || (el.dataset && el.dataset.f === "title"))) { e.preventDefault(); closeSheet(); }
   else if (e.key === "Enter" && { nwFirst: 1, nwAdd: 1, nwShrink: 1, nwPark: 1 }[el.id]) { e.preventDefault(); A[{ nwFirst: "nwFirst", nwAdd: "nwAdd", nwShrink: "nwShrinkGo", nwPark: "nwParkGo" }[el.id]](); }
   else if (e.key === "Enter" && el.id === "edRepTxt") { e.preventDefault(); A.edRepAi(); }
+  else if (e.key === "Enter" && el.id === "nwNew") { e.preventDefault(); A.nwNew(); }
   else if (e.key === "Enter" && el.id === "edNewList") { e.preventDefault(); A.edListAdd(); }
   else if (e.key === "Enter" && (el.id === "foCustom" || el.id === "nwGuessN")) {
     e.preventDefault();
