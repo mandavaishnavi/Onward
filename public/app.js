@@ -38,6 +38,12 @@ const ICON_RULES = [
   ["hamster", "🐹"], ["dog|puppy", "🐶"], ["cat\\b|kitten", "🐱"], ["guitar", "🎸"], ["piano|music|sing|practi[cs]e|instrument", "🎹"],
   ["draw|paint|sketch|art\\b", "🎨"], ["game|gaming", "🎮"], ["photo|camera", "📷"], ["sun|outside|outdoor|fresh air", "☀️"],
   ["pray|gratitude|thank", "🙏"], ["plan|schedule|calendar|review|todo", "📅"], ["doctor|checkup|health|weigh|blood", "🩺"], ["shop|grocer", "🛒"],
+  ["vr\\b|virtual|headset|quest|unity", "🥽"], ["bottle|refill|flask", "🚰"],
+  ["thesis|research|degree|lecture", "🎓 🔬"], ["lab|experiment|science|chem|physics", "🔬"], ["language|translate|duolingo|spanish|french|hindi|german|japanese", "🌍"],
+  ["car\\b|drive|petrol|fuel", "🚗"], ["bus\\b|commute|train|metro", "🚌"], ["trek|mountain", "⛰️"], ["beach|vacation|holiday|trip", "🏖️"], ["cake|birthday|bake", "🎂"],
+  ["wine|party|drinks", "🍷"], ["movie|film|netflix|watch", "🎬"], ["football|soccer|cricket|basketball|badminton|match|sport", "⚽"], ["podcast|record|interview", "🎤"],
+  ["gift|present\\b", "🎁"], ["trash|garbage|\\bbin\\b", "🗑️"], ["parcel|courier|delivery|package", "📦"], ["office|campus", "🏢"], ["folder|organi[sz]e|files", "📁"],
+  ["invoice|pay\\b|rent|card\\b", "💳"], ["submit|apply|application|send", "📤"], ["goal|milestone|deadline", "🚩"], ["startup|launch|ship|deploy", "🚀"], ["slides|deck|pitch|present", "🖥️"], ["smile|happy|mood", "😊"],
 ].map((r) => ({ re: new RegExp("\\b(?:" + r[0] + ")", "i"), icons: r[1].split(" ") }));
 const EMOJI_GROUPS = [
   ["Health", "💧 🏃 🚶 🏋️ 🧘 🚴 🏊 💊 🦷 😴 🛌 🚿 🧴 🩺 ❤️"], ["Mind", "📚 📖 ✍️ 📝 🧠 🎯 💡 🎧 🙏 🔬 📅"], ["Work", "💻 📧 📞 💼 📊 💰 🧾"],
