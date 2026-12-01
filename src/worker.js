@@ -9,7 +9,8 @@
 // Telegram and email details are entered inside the app (Settings) and stored
 // in the database, so there is nothing else to configure here.
 
-import { fires, complete, taskLog, habitNeed, quietUntil, waterDue, fmtTime, tz, dayKey, keyTs, MIN, DAY, uid, fmtWhen } from "../public/shared.js";
+import { ICON_NAMES } from "../public/icons.js";
+import { cleanRep, fires, complete, taskLog, habitNeed, quietUntil, waterDue, fmtTime, tz, dayKey, keyTs, MIN, DAY, uid, fmtWhen } from "../public/shared.js";
 
 const enc = new TextEncoder();
 const J = (b, s = 200) => new Response(JSON.stringify(b), {
@@ -369,12 +370,15 @@ function pickJson(text) {
 export async function aiSuggest(env, b) {
   if (!env.AI) return { status: 503, error: "AI is not switched on for this Worker yet. Redeploy it with the “ai” binding from wrangler.jsonc." };
   const clip = (x, n) => String(x == null ? "" : x).replace(/\s+/g, " ").trim().slice(0, n);
-  const kind = b.kind === "icons" ? "icons" : b.kind === "smaller" ? "smaller" : "steps";
-  const title = clip(b.title, 200), have = (Array.isArray(b.steps) ? b.steps : []).map((x) => clip(x, 90)).filter(Boolean).slice(0, 20);
-  if (!title) return { status: 400, error: "Give it a name first." };
+  const kind = b.kind === "icons" ? "icons" : b.kind === "smaller" ? "smaller" : b.kind === "repeat" ? "repeat" : "steps";
+  const title = clip(kind === "repeat" ? b.text : b.title, 200), have = (Array.isArray(b.steps) ? b.steps : []).map((x) => clip(x, 90)).filter(Boolean).slice(0, 20);
+  if (!title) return { status: 400, error: kind === "repeat" ? "Describe how it should repeat first." : "Give it a name first." };
   let system, user, max = 300;
-  if (kind === "icons") {
-    system = "You pick emoji. Reply with only JSON like {\"icons\":[\"💧\",\"🚰\"]}: five different single emoji that best represent the given " + (b.what === "habit" ? "habit" : "task") + ", best match first. No text.";
+  if (kind === "repeat") {
+    system = "You turn a description of how something repeats into JSON. Reply with only JSON: {\"f\":\"d|w|m|y\",\"n\":1,\"days\":[],\"doms\":[],\"dates\":[]}. f is the unit: d=day, w=week, m=month, y=year. n means every n units (default 1). days (only for w) are weekdays, 0=Sunday to 6=Saturday. doms (only for m) are dates in the month, 1 to 31. dates (only for y) are strings \"MM-DD\". Examples: \"every 2nd of january and march\" -> {\"f\":\"y\",\"n\":1,\"dates\":[\"01-02\",\"03-02\"]}; \"1st and 15th every month\" -> {\"f\":\"m\",\"n\":1,\"doms\":[1,15]}; \"every other tuesday and friday\" -> {\"f\":\"w\",\"n\":2,\"days\":[2,5]}; \"every 3 days\" -> {\"f\":\"d\",\"n\":3}. No text outside the JSON.";
+    user = title; max = 120;
+  } else if (kind === "icons") {
+    system = "You pick icons. Reply with only JSON like {\"icons\":[\"drop\",\"coffee\"]}: up to five different icon names that best represent the given " + (b.what === "habit" ? "habit" : "task") + ", best match first. Use only names from this list: " + ICON_NAMES.join(", ") + ". No text.";
     user = title; max = 60;
   } else if (kind === "smaller") {
     system = "You help someone with ADHD who is stuck on one step of a task. Split that step into 2 or 3 smaller physical actions, in order. The first must take under two minutes and be something the hands can do right now. Each is at most 8 words, starts with a verb, plain language, no numbering. Reply with only JSON like {\"steps\":[\"...\"]}.";
@@ -392,9 +396,10 @@ export async function aiSuggest(env, b) {
   }
   if (!text) return { status: 502, error: /limit|quota|allocation|neuron/i.test(err) ? "Today’s free AI allowance is used up. It resets at 5:30 AM India time." : "The AI did not answer" + (err ? ": " + err.slice(0, 140) : ".") };
   const out = pickJson(text) || {};
+  if (kind === "repeat") { const rep = cleanRep(out); return rep ? { rep } : { status: 502, error: "I could not turn that into a repeat. Try rephrasing, for example “every 2nd of January and March”." }; }
   if (kind === "icons") {
-    const src = Array.isArray(out.icons) ? out.icons.join(" ") : text, icons = [];
-    for (const m of src.matchAll(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}\uFE0F?)*/gu)) if (!icons.includes(m[0])) icons.push(m[0]);
+    const src = Array.isArray(out.icons) ? out.icons : text.split(/[^a-z]+/i), icons = [];
+    for (const n of src) { const k = String(n).toLowerCase().trim(); if (ICON_NAMES.includes(k) && !icons.includes(k)) icons.push(k); }
     return icons.length ? { icons: icons.slice(0, 6) } : { status: 502, error: "The AI gave nothing usable. Try again." };
   }
   const seen = new Set(have.map((x) => x.toLowerCase())), steps = [];

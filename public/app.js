@@ -2,7 +2,9 @@
 // Data lives in localStorage as small records and syncs to the Worker when a
 // sync key is set, so the app keeps working offline.
 import { MIN, DAY, WD, MO, uid, tz, loc, dayKey, keyTs, addDays, fmtTime, fmtDay, fmtWhen,
-  occurrences, occFrom, repOver, repSkipped, step, repText, untilText, remText, fires, habitTimes, habitNeed, complete, taskLog, level } from "./shared.js";
+  ord, cleanRep, occurrences, occFrom, repOver, repSkipped, step, repText, untilText, remText, fires, habitTimes, habitNeed, complete, taskLog, level } from "./shared.js";
+
+import { ICON_GROUPS, EMO2KEY, iconKey, iconHtml, startDecorating } from "./icons.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -44,7 +46,7 @@ const EMOJI_GROUPS = [
 function suggestIcons(name) {
   const out = [];
   if (!String(name || "").trim()) return out;
-  for (const r of ICON_RULES) if (r.re.test(name)) for (const e of r.icons) if (!out.includes(e)) out.push(e);
+  for (const r of ICON_RULES) if (r.re.test(name)) for (const e of r.icons) { const k = iconKey(e); if (k && !out.includes(k)) out.push(k); }
   return out.slice(0, 5);
 }
 function firstGrapheme(str) {
@@ -269,7 +271,7 @@ const taskDoneToday = (r) => { const o = O(), t = today(); return !!r.done || lo
 function questState(p) {
   const r = db.recs[p.ref];
   if (!r) return { title: "", ok: true, gone: true };
-  const title = (r.icon ? r.icon + " " : "") + (r.title || r.name || "");
+  const title = r.title || r.name || "";
   if (r.del) return { title, ok: true, gone: true }; // finished today, then deleted: it still counts
   return { title, ok: p.t === "habit" ? habitDone(r, today()) : taskDoneToday(r) };
 }
@@ -535,7 +537,7 @@ const bodyToday = () => {
 function bodyHistBody(m) {
   const s = set(), g = s[BODY[m][2]], recs = Object.values(db.recs).filter((r) => r.type === "body" && !r.del && r[m] != null).sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, 40);
   let h = (m === "weight" ? bodyLine(Math.min(90, Math.max(7, Math.round((keyTs(today(), O()) - keyTs(((recs[recs.length - 1] || {}).day) || today(), O())) / DAY) + 1))) : bodyBars(m, 14));
-  h += '<div class="r2 bin"><input class="in" type="date" id="bhDay" value="' + today() + '" max="' + today() + '" aria-label="Day"><input class="in" id="bhVal" placeholder="' + (m === "weight" ? lb() ? "lb" : "kg" : m === "sleep" ? "7:30" : m === "water" ? "ml" : "steps") + '" aria-label="Value"><button class="btn sm" data-a="bodyAdd" data-m="' + m + '">Save</button></div>';
+  h += '<div class="r2 bin">' + pickField("date", 'id="bhDay"', today(), "Day", { max: today() }) + '<input class="in" id="bhVal" placeholder="' + (m === "weight" ? lb() ? "lb" : "kg" : m === "sleep" ? "7:30" : m === "water" ? "ml" : "steps") + '" aria-label="Value"><button class="btn sm" data-a="bodyAdd" data-m="' + m + '">Save</button></div>';
   h += '<p class="hint">Saving over a day replaces what was there.</p><div class="sec">Recent</div>';
   h += recs.length ? '<div class="card list">' + recs.map((r) => '<div class="row"><div class="rt"><div class="ti">' + shortDay(r.day) + " · " + bfmt(m, r[m]) + (m !== "weight" && r[m] >= g ? " ✓" : "") + '</div></div><button class="btn ghost sm" data-a="bodyDel" data-m="' + m + '" data-d="' + r.day + '" aria-label="Delete ' + shortDay(r.day) + '">✕</button></div>').join("") + "</div>" : '<div class="card empty">Nothing logged yet.</div>';
   return h;
@@ -553,7 +555,7 @@ const wrem = () => ({ ...DEF.waterRem, ...(set().waterRem || {}) });
 function waterRemHtml() {
   const w = wrem(), chs = [["push", "Push"], ["tg", "Telegram"], ["email", "Email"]];
   return '<select class="in" data-c="wr" data-k="on">' + opts([["0", "Off"], ["1", "On"]], w.on ? "1" : "0") + "</select>" +
-    (w.on ? '<div class="r2" style="margin-top:12px"><div><span class="lab">From</span><input class="in" type="time" data-c="wr" data-k="from" value="' + esc(w.from) + '"></div><div><span class="lab">Until</span><input class="in" type="time" data-c="wr" data-k="to" value="' + esc(w.to) + '"></div></div>' +
+    (w.on ? '<div class="r2" style="margin-top:12px"><div><span class="lab">From</span>' + pickField("time", 'data-c="wr" data-k="from"', w.from, "Water reminders from") + '</div><div><span class="lab">Until</span>' + pickField("time", 'data-c="wr" data-k="to"', w.to, "Water reminders until") + '</div></div>' +
     '<span class="lab" style="margin-top:12px">How often</span><select class="in" data-c="wr" data-k="every">' + opts([[60, "Every hour"], [90, "Every 1.5 hours"], [120, "Every 2 hours"], [180, "Every 3 hours"], [240, "Every 4 hours"]], w.every) + "</select>" +
     '<span class="lab" style="margin-top:12px">Send by</span><div class="chips">' + chs.map(([k, l]) => '<button class="chip" data-a="wrCh" data-v="' + k + '" aria-pressed="' + w.ch.includes(k) + '">' + l + "</button>").join("") + "</div>" +
     '<p class="hint" style="margin-top:8px">Stops for the day once you reach your water goal, and stays quiet during your quiet hours. Needs sync turned on.</p>' : "");
@@ -567,19 +569,21 @@ const listOf = (it) => (it.list && db.recs[it.list] && !db.recs[it.list].del ? d
 function row(it, opt = {}) {
   const o = O(), now = Date.now(), at = opt.occ != null ? opt.occ : it.at, meta = [], L = listOf(it);
   const late = it.kind === "task" && !it.done && at != null && at < (it.allDay ? startToday() : now);
-  if (at != null) meta.push('<span class="' + (late ? "late" : "") + '">' + esc(opt.timeOnly ? (it.allDay ? "All day" : fmtTime(at, o)) : fmtWhen({ at, allDay: it.allDay }, o, now)) + "</span>");
+  const endAt = it.kind === "event" && !it.allDay && it.dur && at != null ? at + it.dur * MIN : null;
+  const endTxt = endAt == null ? "" : " – " + (dayKey(endAt, o) === dayKey(at, o) ? "" : fmtDay(endAt, o, now) + " ") + fmtTime(endAt, o);
+  if (at != null) meta.push('<span class="' + (late ? "late" : "") + '">' + esc((opt.timeOnly ? (it.allDay ? "All day" : fmtTime(at, o)) : fmtWhen({ at, allDay: it.allDay }, o, now)) + endTxt) + "</span>");
   if (onShelf(it)) meta.push("Meaning to · " + waited(it));
-  if (it.kind === "event" && !it.allDay && it.dur) meta.push(it.dur < 60 ? it.dur + " min" : it.dur / 60 + " h");
+  if (it.kind === "event" && !it.allDay && it.dur) meta.push("⏱ " + dur(it.dur));
   if (it.rep) meta.push("↻ " + esc(repText(it.rep) + untilText(it.rep)));
-  if (L && !opt.noList) meta.push(esc(L.name));
+  if (L && !opt.noList) meta.push('<span class="ldot" style="background:' + esc(L.color) + '"></span>' + esc(L.name));
   if (it.subs && it.subs.length) meta.push(it.subs.filter((s) => s.d).length + "/" + it.subs.length);
-  if (it.est) meta.push("~" + it.est + " min");
+  if (it.est) meta.push("⏱ " + dur(it.est));
   for (const t of it.tags || []) meta.push('<span class="tag">#' + esc(t) + "</span>");
   const lead = it.kind === "event"
     ? '<span class="evbar" style="background:' + esc(L ? L.color : "") + '"></span>'
     : '<button class="chk p' + (it.pri || 0) + '" data-a="toggle" data-id="' + it.id + '" aria-pressed="' + !!it.done + '" aria-label="' + (it.done ? "Mark not done: " : "Mark done: ") + esc(it.title) + '"></button>';
   return '<div class="row' + (it.kind === "task" && !opt.ghost ? " task" : "") + (it.done ? " done" : "") + (opt.ghost ? " ghost" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0">' + lead +
-    '<div class="rt"><div class="ti">' + esc((it.icon ? it.icon + " " : "") + it.title) + "</div>" + (it.step && !it.done ? '<div class="st">→ ' + esc(it.step) + "</div>" : "") +
+    '<div class="rt"><div class="ti">' + iconHtml(it.icon) + esc(it.title) + "</div>" + (it.step && !it.done ? '<div class="st">→ ' + esc(it.step) + "</div>" : "") +
     (meta.length ? '<div class="me">' + meta.join(" · ") + "</div>" : "") + "</div></div>";
 }
 const quickAdd = (ph) => '<div class="card qa"><input id="qa" type="text" list="names" enterkeyhint="done" autocomplete="off" placeholder="' + esc(ph) +
@@ -589,7 +593,7 @@ const habitRow = (h, m = {}) => {
   const lead = m.selecting ? '<button class="chk sq" data-a="hSelect" data-id="' + h.id + '" aria-pressed="' + !!ui.selected[h.id] + '" aria-label="Select ' + esc(h.name) + '"></button>'
     : m.grip ? '<span class="grip" aria-label="Drag to reorder ' + esc(h.name) + '" role="button" tabindex="0" data-id="' + h.id + '">' + GRIP + "</span>" : "";
   return '<div class="hrow" data-id="' + h.id + '">' + lead + '<button class="hbtn' + (full ? " full" : "") + '" style="--hc:' + esc(col) + (full ? ";color:" + inkOn(col) : "") + '" data-a="habit" data-id="' + h.id +
-    '" aria-label="Check off ' + esc(h.name) + '">' + (h.icon ? esc(h.icon) : full ? "✓" : "") + (freq > 1 ? '<span class="cnt">' + n + "/" + freq + "</span>" : "") + "</button>" +
+    '" aria-label="Check off ' + esc(h.name) + '">' + (h.icon ? iconHtml(h.icon, 1) : full ? "✓" : "") + (freq > 1 ? '<span class="cnt">' + n + "/" + freq + "</span>" : "") + "</button>" +
     '<div class="rt" data-a="habitOpen" data-id="' + h.id + '" role="button" tabindex="0"><div class="ti">' + esc(h.name) + '</div><div class="me">' +
     (st.cur ? "🔥 " + st.cur + " day" + (st.cur > 1 ? "s" : "") : "Start today") + (times.length ? " · " + esc(times.join(", ")) : "") +
     (h.tag && !m.noTag ? ' · <span class="tag">#' + esc(h.tag) + "</span>" : "") + "</div></div>" +
@@ -605,6 +609,29 @@ function habitList(hs, m = {}) {
 }
 const byAt = (a, b) => (a.at == null) - (b.at == null) || a.at - b.at || (b.pri || 0) - (a.pri || 0);
 
+// A day laid out by the clock: timed tasks and events as blocks sized by how long they take.
+function timeline(list, k) {
+  const o = O(), PX = 0.9, ev = [];
+  for (const x of list) {
+    if (x.it.allDay) continue;
+    const d = loc(x.occ, o), m = d.getUTCHours() * 60 + d.getUTCMinutes(), len = Math.max(20, Math.min(x.it.kind === "event" ? x.it.dur || 60 : x.it.est || 30, 1440 - m));
+    ev.push({ x, m, len });
+  }
+  if (!ev.length) return "";
+  ev.sort((a, b) => a.m - b.m);
+  const ends = [];
+  for (const e of ev) { let l = ends.findIndex((t) => t <= e.m); if (l < 0) l = ends.length; ends[l] = e.m + e.len; e.lane = l; }
+  const lanes = ends.length, nd = loc(Date.now(), o), nowM = k === today() ? nd.getUTCHours() * 60 + nd.getUTCMinutes() : -1;
+  const lo = Math.floor(Math.min(...ev.map((e) => e.m)) / 60) * 60, hi = Math.max(lo + 120, Math.ceil(Math.max(...ev.map((e) => e.m + e.len)) / 60) * 60);
+  let h = '<div class="tl" style="height:' + Math.round((hi - lo) * PX) + 'px">';
+  for (let m = lo; m <= hi; m += 60) h += '<span class="tlh" style="top:' + Math.round((m - lo) * PX) + 'px">' + ((m / 60) % 12 || 12) + (m / 60 < 12 || m / 60 === 24 ? " AM" : " PM") + "</span>";
+  for (const e of ev) {
+    const it = e.x.it, L = listOf(it), col = L ? L.color : cssHex("--accent", "#12594F"), t = fmtTime(e.x.occ, o);
+    h += '<div class="tlb' + (it.done ? " done" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0" style="top:' + Math.round((e.m - lo) * PX) + "px;height:" + Math.max(26, Math.round(e.len * PX) - 2) + "px;left:" + (100 * e.lane) / lanes + "%;width:calc(" + 100 / lanes + "% - 4px);--c:" + esc(col) + '"><b>' + iconHtml(it.icon) + esc(it.title) + "</b><span>" + t + " · " + dur(e.len) + "</span></div>";
+  }
+  if (nowM >= lo && nowM <= hi) h += '<div class="tlnow" style="top:' + Math.round((nowM - lo) * PX) + 'px"></div>';
+  return h + "</div>";
+}
 function vToday() {
   const o = O(), t = today(), start = startToday(), end = start + DAY, its = items();
   const late = its.filter((i) => i.kind === "task" && !i.done && i.at != null && i.at < start).sort(byAt);
@@ -619,7 +646,10 @@ function vToday() {
   const done = logs().filter((l) => dayKey(l.at, o) === t).sort((a, b) => b.at - a.at);
   const q = quest();
   const dl = dayLeft();
-  let h = '<div class="dayleft"><span id="dayLab">' + esc(dl.label) + '</span><div class="bar"><i id="dayFill" style="width:' + dl.pct + '%"></i></div></div>' + quickAdd("Add anything… try “call mom tomorrow 5pm”");
+  const tDone = done.filter((l) => l.k === "task").length, tLeft = late.length + cur.filter((x) => x.it.kind === "task").length, tot = tDone + tLeft + hs.length, got = tDone + hd, pct = tot ? Math.round((100 * got) / tot) : 0;
+  const msg = !tot ? ["A clear day ✨", "Add one small thing, or just enjoy it."] : got === 0 ? ["Fresh day 🌱", tot + (tot === 1 ? " thing" : " things") + " on the list. One small start is enough."] : got >= tot ? ["All done today 🎉", "You earned the rest of the day."] : pct >= 50 ? ["Over halfway 🚀", got + " of " + tot + " done. Keep going."] : ["Good start 💪", got + " of " + tot + " done."];
+  const hero = '<div class="card hero"><svg viewBox="0 0 64 64" role="img" aria-label="' + pct + ' percent done today"><circle class="rbg" cx="32" cy="32" r="26"/><circle class="rfg" cx="32" cy="32" r="26" stroke-dasharray="163.4" stroke-dashoffset="' + (163.4 * (1 - pct / 100)).toFixed(1) + '"/><text class="rt" x="32" y="37" text-anchor="middle">' + pct + "%</text></svg><div><b>" + msg[0] + "</b><span>" + esc(msg[1]) + "</span></div></div>";
+  let h = '<div class="dayleft"><span id="dayLab">' + esc(dl.label) + '</span><div class="bar"><i id="dayFill" style="width:' + dl.pct + '%"></i></div></div>' + hero + quickAdd("Add anything… try “call mom tomorrow 5pm”");
   if (q.picks.length) {
     const st = q.picks.map(questState), n = st.filter((s) => s.ok).length;
     h += '<div class="card quests"><h3>🎯 Today’s quests <span>' + n + "/" + q.picks.length + ' · +15 XP each</span><button class="qshuf" data-a="questShuffle" aria-label="Swap the unfinished quests for different ones">↻</button></h3>' +
@@ -632,9 +662,11 @@ function vToday() {
     ? '<p class="hint">Still want this? Dropping it is a decision, not a failure.</p><div class="acts"><button class="btn sm" data-a="shKeep" data-id="' + so.it.id + '">Keep</button><button class="btn ghost sm" data-a="shSmall" data-id="' + so.it.id + '">Make it smaller</button><button class="btn ghost sm" data-a="shDrop" data-id="' + so.it.id + '">Drop</button></div>'
     : '<p class="hint">Want to do this one today? No is a fine answer.</p><div class="acts"><button class="btn sm" data-a="shToday" data-id="' + so.it.id + '">Today</button><button class="btn ghost sm" data-a="shNo" data-id="' + so.it.id + '">Not today</button><button class="btn ghost sm" data-a="shDrop" data-id="' + so.it.id + '">Let it go</button></div>') + "</div>";
   if (late.length) h += '<div class="sec">Carried over <span class="n">' + late.length + '</span><button data-a="lateToday">Move all to today</button></div><div class="card list">' + late.map((i) => row(i)).join("") + "</div>";
+  const tl = timeline(cur, t);
+  if (tl) h += '<div class="sec">Timeline</div><div class="card tlc">' + tl + "</div>";
   h += '<div class="sec">Today <span class="n">' + (cur.length || "") + "</span></div>";
   h += cur.length ? '<div class="card list">' + cur.map((x) => row(x.it, { occ: x.occ, timeOnly: true })).join("") + "</div>"
-    : '<div class="card empty">' + (late.length || done.length ? "Nothing else scheduled today." : "A clear day. Add one small thing above, or let me pick.") + "</div>";
+    : '<div class="card empty">' + (late.length || done.length ? "✨ Nothing else scheduled today." : "🌿 A clear day. Add one small thing above, or let me pick.") + "</div>";
   if (hs.length) h += '<div class="sec">Habits <span class="n">' + hd + "/" + hs.length + '</span></div><div class="card list">' + habitList(hs) + "</div>";
   if (done.length) {
     const xp = done.reduce((n, l) => n + (l.xp || 0), 0);
@@ -647,17 +679,37 @@ function vToday() {
   return h;
 }
 
+function filterName(f) {
+  if (f.startsWith("list:")) { const L = db.recs[f.slice(5)]; return L && !L.del ? L.name : "List"; }
+  if (f.startsWith("tag:")) return "#" + f.slice(4);
+  return { inbox: "Inbox", all: "All", week: "Next 7 days", shelf: "Meaning to", quick: "Quick wins", done: "Completed" }[f] || "More";
+}
+function listsBody() {
+  const f = ui.filter, its = items().filter((i) => !i.done);
+  return '<div class="vopts">' + lists().map((l) => '<button class="vopt" data-a="viewPick" data-v="list:' + l.id + '" aria-pressed="' + (f === "list:" + l.id) + '"><i class="ldot" style="background:' + esc(l.color) + '"></i><span>' + esc(l.name) + "</span><em>" + its.filter((i) => i.list === l.id).length + "</em></button>").join("") +
+    '<button class="vopt" data-a="listNew"><span>+ New list</span></button></div>';
+}
+function viewsBody() {
+  const f = ui.filter, its = items().filter((i) => !i.done), tags = {};
+  for (const i of its) for (const t of i.tags || []) tags[t] = (tags[t] || 0) + 1;
+  const opt = (v, label, n, col) => '<button class="vopt" data-a="viewPick" data-v="' + esc(v) + '" aria-pressed="' + (f === v) + '">' + (col ? '<i class="ldot" style="background:' + esc(col) + '"></i>' : "") + "<span>" + label + "</span>" + (n != null ? "<em>" + n + "</em>" : "") + "</button>";
+  const tk = Object.keys(tags).sort();
+  let h = '<div class="vgrp">Views</div><div class="vopts">' + opt("shelf", "🕰️ Meaning to", its.filter(onShelf).length) + opt("done", "✅ Completed") + "</div>";
+  if (tk.length) h += '<div class="vgrp">Tags</div><div class="vopts">' + tk.map((t) => opt("tag:" + t, "#" + esc(t), tags[t])).join("") + "</div>";
+  return h;
+}
 function vTasks() {
   const o = O(), start = startToday(), f = ui.filter, its = items(), q = ui.q.trim().toLowerCase();
-  const tags = [...new Set(its.filter((i) => !i.done).flatMap((i) => i.tags || []))].sort();
   const chip = (v, l) => '<button class="chip" data-a="filter" data-v="' + esc(v) + '" aria-pressed="' + (f === v) + '">' + esc(l) + "</button>";
-  let h = '<div class="chips scroll">' + chip("inbox", "Inbox") + chip("all", "All") + chip("week", "Next 7 days") + chip("shelf", "Meaning to") + chip("quick", "Quick wins") +
-    lists().map((l) => chip("list:" + l.id, l.name)).join("") + tags.map((t) => chip("tag:" + t, "#" + t)).join("") + chip("done", "Completed") +
-    '<button class="chip" data-a="listNew">+ List</button><button class="chip" data-a="dump">🧠 Brain dump</button></div>';
+  // Three everyday views up top; everything else (lists, tags, Meaning to, Quick wins, Completed) lives behind one button.
+  const inList = f.startsWith("list:") && db.recs[f.slice(5)] && !db.recs[f.slice(5)].del, inMain = ["inbox", "all", "week"].includes(f);
+  let h = '<div class="chips tviews">' + chip("inbox", "Inbox") + chip("all", "All") + chip("week", "Next 7 days") +
+    '<button class="chip" data-a="listsMore" aria-pressed="' + !!inList + '" aria-haspopup="dialog">' + (inList ? esc(filterName(f)) : "Lists") + " ▾</button>" +
+    '<button class="chip" data-a="viewMore" aria-pressed="' + (!inMain && !inList) + '" aria-haspopup="dialog">' + (inMain || inList ? "More" : esc(filterName(f))) + " ▾</button></div>";
   const lid = f.startsWith("list:") ? f.slice(5) : "", tag = f.startsWith("tag:") ? f.slice(4) : "";
   if (f !== "done") h += quickAdd(f === "shelf" ? "Something you keep meaning to do…" : lid && db.recs[lid] ? "Add to " + db.recs[lid].name + "…" : "Add a task…");
   if (f === "shelf") h += '<p class="hint" style="margin:2px 4px 0">No dates and no reminders here. Today offers you one of these a day, and saying no is fine.</p>';
-  h += '<input class="in" id="q" type="search" placeholder="Search" aria-label="Search tasks" value="' + esc(ui.q) + '" style="margin-top:6px">';
+  h += '<div class="tsearch"><input class="in" id="q" type="search" placeholder="Search" aria-label="Search tasks" value="' + esc(ui.q) + '"><button class="ib" data-a="dump" aria-label="Brain dump" title="Brain dump: empty your head into the Inbox">🧠</button></div>';
   if (lid && db.recs[lid]) h += '<div class="sec">' + esc(db.recs[lid].name) + '<button data-a="listEdit" data-id="' + lid + '">Edit list</button></div>';
   const nowTs = Date.now(), gone = (i) => i.kind === "event" && !i.rep && i.at != null && (i.allDay ? i.at + DAY : i.at + (i.dur || 60) * MIN) < nowTs;
   const eff = (i) => (i.kind === "event" && i.rep ? occFrom(i, o, start) : i.at);
@@ -667,7 +719,7 @@ function vTasks() {
     f === "shelf" ? onShelf(i) : f === "inbox" ? !listOf(i) && !i.shelf : f === "week" ? eff(i) != null && eff(i) < start + 7 * DAY : f === "quick" ? i.kind === "task" && (i.energy === "low" || (i.est && i.est <= 15)) :
     lid ? i.list === lid : tag ? (i.tags || []).includes(tag) : true);
   if (q) arr = arr.filter((i) => (i.title + " " + (i.notes || "") + " " + (i.tags || []).join(" ")).toLowerCase().includes(q));
-  if (!arr.length) return h + '<div class="card empty" style="margin-top:14px">' + (q ? "Nothing matches that search." : f === "done" ? "Finished tasks will collect here." : f === "quick" ? "Tasks marked low energy or 15 minutes or less show up here." : f === "shelf" ? "Things you keep meaning to do, with no date in mind, live here. Add one above, or type “someday” in any quick add." : "Nothing here. Enjoy the quiet.") + "</div>";
+  if (!arr.length) return h + '<div class="card empty" style="margin-top:14px">' + (q ? "Nothing matches that search." : f === "done" ? "✅ Finished tasks will collect here." : f === "quick" ? "Tasks marked low energy or 15 minutes or less show up here." : f === "shelf" ? "Things you keep meaning to do, with no date in mind, live here. Add one above, or type “someday” in any quick add." : "🌿 Nothing here. Enjoy the quiet.") + "</div>";
   if (f === "done") return h + '<div class="card list" style="margin-top:14px">' + arr.sort((a, b) => (b.done || b.at) - (a.done || a.at)).slice(0, 200).map((i) => row(i)).join("") + "</div>";
   const names = ["Carried over", "Today", "Tomorrow", "Next 7 days", "Later", "No date", "Meaning to"], groups = names.map(() => []);
   for (const i of arr) { const at = eff(i); groups[at == null ? (i.shelf ? 6 : 5) : at < start ? 0 : at < start + DAY ? 1 : at < start + 2 * DAY ? 2 : at < start + 7 * DAY ? 3 : 4].push(i); }
@@ -686,6 +738,41 @@ function dayMap(from, to) {
   for (const k in map) map[k].sort((a, b) => b.it.allDay - a.it.allDay || a.occ - b.occ);
   return map;
 }
+// Tasks finished on each day, from the completion log (plus anything marked done that has no log).
+function doneByDay() {
+  const o = O(), out = {}, seen = new Set(), add = (k, x) => (out[k] = out[k] || []).push(x);
+  for (const l of logs()) if (l.k === "task") { const k = dayKey(l.at, o); add(k, { ref: l.ref, title: l.title, at: l.at, xp: l.xp }); seen.add(l.ref + k); }
+  for (const it of items()) if (it.kind === "task" && typeof it.done === "number" && !seen.has(it.id + dayKey(it.done, o))) add(dayKey(it.done, o), { ref: it.id, title: it.title, at: it.done, xp: 0 });
+  return out;
+}
+// How much of one day is done, counting its tasks and habits together. Future days have nothing done yet.
+function dayScore(k, hs, tdone, map) {
+  const hi = k <= today() && hs.length ? dayInfo(hs, k) : null, d = (tdone[k] || []).length;
+  const hTot = hi ? hi.applicable : 0, hDone = hi ? hi.frac * hi.applicable : 0, todo = (map[k] || []).filter((x) => x.it.kind === "task" && !x.it.done).length, tot = hTot + d + todo;
+  return { tot, got: d + (hi ? hi.complete : 0), lv: tot ? (hDone + d) / tot : 0 };
+}
+const hdRow = (c, k, act) => {
+  const n = (c.done || {})[k] || 0, f = c.freq || 1, col = calColor(c.color);
+  return '<div class="hrow dh" data-a="' + act + '" data-id="' + c.id + '" role="button" tabindex="0"><span class="hbtn sm' + (n >= f ? " full" : "") + '" style="--hc:' + col + (n >= f ? ";color:" + inkOn(col) : "") + '">' + (n >= f ? "✓" : n || "") + "</span>" +
+    '<div class="rt"><div class="ti">' + iconHtml(c.icon) + esc(c.name) + "</div>" + (c.tag ? '<div class="me">#' + esc(c.tag) + "</div>" : "") + "</div>" + (f > 1 ? '<span class="hint">' + n + "/" + f + "</span>" : "") + "</div>";
+};
+// The picked day: events, what is still to do, habits, and what got done.
+function dayPanel(k, map, hs, tdone) {
+  const o = O(), arr = map[k] || [], sc = dayScore(k, hs, tdone, map), here = k <= today() ? hs.filter((c) => applies(c, k)) : [];
+  const events = arr.filter((x) => x.it.kind === "event"), todo = arr.filter((x) => x.it.kind === "task" && !x.it.done), dn = (tdone[k] || []).slice().sort((a, b) => b.at - a.at);
+  const sec = (n, c) => '<div class="sec">' + n + ' <span class="n">' + c + "</span></div>", list = (a) => '<div class="card list">' + a.join("") + "</div>";
+  const rows = (a) => list(a.map((x) => row(x.it, { occ: x.occ, timeOnly: true, ghost: x.ghost })));
+  let h = "";
+  if (sc.tot) h += '<div class="dsum"><span><b>' + sc.got + " of " + sc.tot + "</b> done · " + Math.round(sc.lv * 100) + '%</span><div class="bar"><i style="width:' + Math.round(sc.lv * 100) + '%"></i></div></div>';
+  const tl = timeline(arr.filter((x) => !x.it.done), k);
+  if (tl) h += '<div class="sec">Timeline</div><div class="card tlc">' + tl + "</div>";
+  if (events.length) h += sec("Events", events.length) + rows(events);
+  if (todo.length) h += sec("To do", todo.length) + rows(todo);
+  if (here.length) h += sec("Habits", here.filter((c) => habitDone(c, k)).length + "/" + here.length) + list(here.map((c) => hdRow(c, k, "calHab"))) + '<p class="hint" style="margin:6px 4px 0">Tap a habit to change it for this day.</p>';
+  if (dn.length) h += sec("Done", dn.length) + list(dn.map((l) => { const r = db.recs[l.ref], open = r && !r.del;
+    return '<div class="row done"' + (open ? ' data-a="edit" data-id="' + l.ref + '" role="button" tabindex="0"' : "") + '><span class="chk" aria-pressed="true"></span><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + fmtTime(l.at, o) + (l.xp ? " · +" + l.xp + " XP" : "") + "</div></div></div>"; }));
+  return h || '<div class="card empty">🌤️ Nothing on this day.</div>';
+}
 function vCal() {
   const o = O(), t = today(), [y, m] = ui.month.split("-").map(Number), first = ui.month + "-01", g = game(), hs = habits();
   const agenda = (k, map) => {
@@ -703,21 +790,24 @@ function vCal() {
     return h;
   }
   const startK = addDays(first, -new Date(first + "T00:00:00Z").getUTCDay()), from = keyTs(startK, o), map = dayMap(from, from + 42 * DAY);
+  const tdone = doneByDay(), base = cssHex("--accent", "#12594F");
   h += '<div class="grid">' + WD.map((d) => '<div class="dow">' + d + "</div>").join("");
   for (let i = 0; i < 42; i++) {
-    const k = addDays(startK, i), arr = (map[k] || []).filter((x) => !x.it.done), cls = ["day"];
+    const k = addDays(startK, i), arr = (map[k] || []).filter((x) => !x.it.done), cls = ["day"], sc = dayScore(k, hs, tdone, map), sh = shade(base, sc.lv);
     if (i >= 28 && i % 7 === 0 && k.slice(0, 7) !== ui.month) break;
     if (k.slice(0, 7) !== ui.month) cls.push("out");
     if (k === t) cls.push("today");
-    if (hs.length && k <= t && dayInfo(hs, k).full) cls.push("hab");
     if (g.frozen.has(k)) cls.push("frz");
-    h += '<button class="' + cls.join(" ") + '" data-a="calSel" data-v="' + k + '" aria-pressed="' + (k === ui.sel) + '" aria-label="' + k + ", " + arr.length + ' items">' + Number(k.slice(8)) +
+    h += '<button class="' + cls.join(" ") + '" data-a="calSel" data-v="' + k + '" aria-pressed="' + (k === ui.sel) + '"' + (sh ? ' style="background:' + sh.bg + ";color:" + sh.ink + '"' : "") +
+      ' aria-label="' + k + ", " + arr.length + " to do" + (sc.lv > 0 ? ", " + Math.round(sc.lv * 100) + " percent done" : "") + '"><span class="dn">' + Number(k.slice(8)) + "</span>" +
       '<span class="dots">' + arr.slice(0, 4).map((x) => { const L = listOf(x.it); return "<i" + (L ? ' style="background:' + esc(L.color) + '"' : "") + "></i>"; }).join("") + "</span>" +
       arr.slice(0, 3).map((x) => '<span class="mini">' + esc(x.it.title) + "</span>").join("") + "</button>";
   }
   h += "</div>";
+  h += '<div class="legend"><span>0%</span><i style="background:linear-gradient(90deg,' + shade(base, 0.01).bg + "," + base + ')"></i><span>100%</span></div>' +
+    '<p class="hint" style="margin-top:6px">A day gets deeper the more of its tasks and habits are done. Tap a day to see them.</p>';
   h += '<div class="sec">' + fmtDay(keyTs(ui.sel, o), o, Date.now()) + '<button data-a="calAdd" data-v="' + ui.sel + '">+ Event</button></div>' +
-    quickAdd("Add on this day…") + '<div style="height:8px"></div>' + (agenda(ui.sel, map) || '<div class="card empty">Nothing on this day.</div>');
+    quickAdd("Add on this day…") + '<div style="height:8px"></div>' + dayPanel(ui.sel, map, hs, tdone);
   return h;
 }
 
@@ -735,7 +825,7 @@ function hCal() {
   const base = single ? calColor(single.color) : cssHex("--accent", "#12594F");
   const chip = (id, label) => '<button class="chip" data-a="hcal" data-v="' + esc(id) + '" aria-pressed="' + (ui.hcal === id) + '">' + esc(label) + "</button>";
   let h = '<div class="sec">Days</div><div class="chips scroll" id="hcalChips">' + chip("all", "All habits") +
-    tagGroups(habits()).map((g) => (g.key ? chip("tag:" + g.key, "#" + g.label) : "") + g.tasks.map((c) => chip(c.id, (c.icon ? c.icon + " " : "") + (c.name || "Untitled"))).join("")).join("") + "</div>";
+    tagGroups(habits()).map((g) => (g.key ? chip("tag:" + g.key, "#" + g.label) : "") + g.tasks.map((c) => chip(c.id, c.name || "Untitled")).join("")).join("") + "</div>";
   h += '<div class="stats s3">' + [["Current streak", st.cur], ["Max streak", st.best], ["Days completed", st.days]].map((x) => '<div class="card stat"><b>' + x[1] + "</b><span>" + x[0] + "</span></div>").join("") + "</div>";
   h += '<div class="tallyrow">' + marks(st.total) + "<span>" + st.total + (st.total === 1 ? " check-off" : " check-offs") + "</span></div>";
   h += '<div class="calhead"><button class="btn ghost sm" data-a="hMonth" data-v="-1" aria-label="Previous month">‹</button><button class="mtitle" data-a="hMonth" data-v="0" aria-label="Jump to this month">' + MO[m - 1] + " " + y +
@@ -784,9 +874,7 @@ function dayBody() {
   for (const [name, arr] of [["Done", here.filter((c) => cnt(c) >= (c.freq || 1))], ["Partly done", here.filter((c) => cnt(c) > 0 && cnt(c) < (c.freq || 1))], ["Not done", here.filter((c) => !cnt(c))]]) {
     if (!arr.length) continue;
     h += '<div class="sec">' + name + ' <span class="n">' + arr.length + '</span></div><div class="card list">' + arr.map((c) => {
-      const n = cnt(c), f = c.freq || 1, col = calColor(c.color);
-      return '<div class="hrow" data-a="dayCycle" data-id="' + c.id + '" role="button" tabindex="0"><span class="hbtn sm' + (n >= f ? " full" : "") + '" style="--hc:' + col + (n >= f ? ";color:" + inkOn(col) : "") + '">' + (n >= f ? "✓" : n || "") + "</span>" +
-        '<div class="rt"><div class="ti">' + esc((c.icon ? c.icon + " " : "") + c.name) + "</div>" + (c.tag ? '<div class="me">#' + esc(c.tag) + "</div>" : "") + "</div>" + (f > 1 ? '<span class="hint">' + n + "/" + f + "</span>" : "") + "</div>";
+      return hdRow(c, k, "dayCycle");
     }).join("") + "</div>";
   }
   return h + (here.length ? '<p class="hint" style="margin-top:10px">Tap a habit to change it for this day.</p>' : "");
@@ -945,8 +1033,8 @@ function presetRow(k, label, pick, inputId, goAction, goLabel) {
 }
 // ---------- picker for what the standalone timer is timing ----------
 const fpIcon = (r) => r.type === "habit"
-  ? '<span class="fpi" style="background:' + calColor(r.color) + ";color:" + inkOn(calColor(r.color)) + '">' + esc(r.icon || "↻") + "</span>"
-  : '<span class="fpi task">' + esc(r.icon || "✓") + "</span>";
+  ? '<span class="fpi" style="background:' + calColor(r.color) + ";color:" + inkOn(calColor(r.color)) + '">' + (r.icon ? iconHtml(r.icon, 1) : "↻") + "</span>"
+  : '<span class="fpi task">' + (r.icon ? iconHtml(r.icon, 1) : "✓") + "</span>";
 function fpList(q) {
   const o = O(), now = Date.now(), start = startToday(), f = (name) => !q || name.toLowerCase().includes(q);
   const rowHtml = (id, icon, name, meta) => '<button class="fprow" data-a="foPickSet" data-id="' + id + '" aria-pressed="' + (ui.foRef === id) + '">' + icon + '<span class="pt"><b>' + esc(name) + "</b>" + (meta ? "<small>" + meta + "</small>" : "") + '</span><span class="tick">' + (ui.foRef === id ? "✓" : "") + "</span></button>";
@@ -1010,7 +1098,7 @@ function vFocus() {
   } else {
     const subs = it.subs || [], n = subs.length, dn = subs.filter((x) => x.d).length, st = subs.find((x) => !x.d) || (!n && it.step ? { t: it.step } : null);
     const park = '<button class="link" data-a="nwPark">Not now</button>';
-    h += '<div class="card nowc"><p class="eyebrow">' + esc((it.icon ? it.icon + " " : "") + it.title) + "</p>";
+    h += '<div class="card nowc"><p class="eyebrow">' + iconHtml(it.icon) + esc(it.title) + "</p>";
     if (nw.why) h += '<p class="why">Picked because ' + esc(nw.why) + '. <button class="link" data-a="nwAnother">Pick another</button></p>';
     if (it.left) h += '<p class="leftoff"><b>Where you left off:</b> ' + esc(it.left) + "</p>";
     if (!st && !n) {
@@ -1052,10 +1140,11 @@ function vFocus() {
 // ---------- shell ----------
 function drawTop() {
   const g = game(), o = O(), d = loc(Date.now(), o);
+  const hr = d.getUTCHours(), greet = hr < 5 ? "🌙 Up late" : hr < 12 ? "☀️ Good morning" : hr < 17 ? "🌤️ Good afternoon" : hr < 21 ? "🌇 Good evening" : "🌙 Good night";
   const title = ui.tab === "today" ? WD[d.getUTCDay()] + " " + d.getUTCDate() + " " + MO[d.getUTCMonth()] : TABS.find((t) => t[0] === ui.tab)[1];
   const tmr = running() && ui.tab !== "focus" ? '<button class="hdt" id="hdt" data-a="tab" data-v="focus" aria-label="Go to the running timer">⏱ ' + foShown() + "</button>" : "";
-  $("#top").innerHTML = '<div class="grow"><h1>' + title + '</h1><div class="sub">' + (tmr || TITLES[Math.min(g.L, TITLES.length) - 1]) + "</div></div>" +
-    '<span class="pill fire" title="Day streak. ❄ are streak freezes that cover a missed day.">🔥 ' + g.streak + (g.freezes ? " · ❄" + g.freezes : "") + "</span>" +
+  $("#top").innerHTML = '<div class="grow"><h1>' + title + '</h1><div class="sub">' + (tmr || greet + " · " + TITLES[Math.min(g.L, TITLES.length) - 1]) + "</div></div>" +
+    '<span class="pill fire" title="Day streak. ❄ are streak freezes that cover a missed day."><span class="flame">🔥</span> ' + g.streak + (g.freezes ? " · ❄" + g.freezes : "") + "</span>" +
     '<div class="lvl" title="' + g.xp + ' XP in total"><b>Lv ' + g.L + "<span>" + g.cur + "/" + g.need + '</span></b><div class="bar"><i style="width:' + Math.round((100 * g.cur) / g.need) + '%"></i></div></div>' +
     '<button class="ib" data-a="settings" aria-label="Settings">' + ICON.gear + '<span class="dot ' + dot + '"></span></button>';
 }
@@ -1073,12 +1162,12 @@ function render() {
   $("#names").innerHTML = pastNames().map((n) => '<option value="' + esc(n) + '">').join("");
   const main = $("#main"), a = document.activeElement, keep = a && a.id && main.contains(a) ? { id: a.id, v: a.value, s: a.selectionStart } : null, y = main.scrollTop;
   const drafts = {};
-  for (const el of $$("input[id], textarea[id], select[id]", main)) if (el.type !== "search" && el.value !== "") drafts[el.id] = el.value;
+  for (const el of $$("input[id], textarea[id], select[id], button[data-pk][id]", main)) if (el.type !== "search" && el.value !== "") drafts[el.id] = el.value;
   $("#nav").innerHTML = '<div class="brand">Onward</div>' + TABS.map(([k, l]) => '<button data-a="tab" data-v="' + k + '"' + (ui.tab === k ? ' aria-current="page"' : "") + ">" + ICON[k] + "<span>" + l + "</span></button>").join("");
   drawTop();
   main.innerHTML = { today: vToday, tasks: vTasks, cal: vCal, habits: vHabits, body: vBody, focus: vFocus }[ui.tab]();
   main.scrollTop = y;
-  for (const id in drafts) { const el = document.getElementById(id); if (el && main.contains(el)) el.value = drafts[id]; }
+  for (const id in drafts) { const el = document.getElementById(id); if (el && main.contains(el)) { el.value = drafts[id]; if (el.dataset.pk) pkLabel(el); } }
   if ($("#qa") && $("#qa").value) $("#qap").textContent = quickPreview($("#qa").value);
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) {} } }
 }
@@ -1109,7 +1198,9 @@ function dropLayer(kind) {
     return;
   }
 }
+window.addEventListener("resize", () => closePick());
 window.addEventListener("popstate", () => {
+  closePick();
   if (ignorePop > 0) { ignorePop--; if (ignorePop === 0) flushPushes(); return; }
   const l = layers.pop();
   if (l) l.undo();
@@ -1122,10 +1213,11 @@ function setTab(tab, dir) {
   if (ui.selecting) { ui.selecting = false; ui.selected = {}; dropLayer("select"); }
   ui.tab = tab; $("#main").scrollTop = 0; render(); $("#main").scrollTop = 0;
   const m = $("#main");
-  m.classList.remove("fwd", "back"); void m.offsetWidth; if (dir) m.classList.add(dir);
+  m.classList.remove("fwd", "back", "enter"); void m.offsetWidth; if (dir) m.classList.add(dir);
+  m.classList.add("enter"); clearTimeout(enterT); enterT = setTimeout(() => m.classList.remove("enter"), 700);
 }
 
-let onSheetClose = null;
+let onSheetClose = null, enterT = 0;
 function openSheet(title, body, onClose, btn) {
   $("#sheet").innerHTML = '<div class="sh" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="shh"><h2>' + esc(title) +
     '</h2><button class="btn sm" data-a="closeSheet">' + (btn || "Done") + '</button></div><div class="shb">' + body + "</div></div>";
@@ -1166,6 +1258,103 @@ function chProblems(chs) {
 }
 const warn = (chs) => { const p = chProblems(chs); return p.length ? '<p class="warn">' + p.map(esc).join("<br>") + "</p>" : ""; };
 
+// ---------- date and time pickers ----------
+// The browser's own pop-up pickers can drop a half-chosen time when you click away, and that click can land on
+// whatever is underneath. On a mouse screen these replace them: whatever you picked is kept, and a click
+// outside only closes the pop-up. Touch screens keep their own pickers, which work well there.
+const finePtr = () => { try { return matchMedia("(hover: hover) and (pointer: fine)").matches; } catch (e) { return false; } };
+const fmtT = (v) => { const m = /^(\d{1,2}):(\d{2})$/.exec(v || ""); return m ? (m[1] % 12 || 12) + ":" + m[2] + " " + (m[1] < 12 ? "AM" : "PM") : ""; };
+const fmtD = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ""); return m ? +m[3] + " " + MO[m[2] - 1] + " " + m[1] : ""; };
+const PK_ICON = {
+  time: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  date: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+};
+const pkEmpty = (k) => "<em>" + (k === "time" ? "Set time" : "Set date") + "</em>";
+// o.clear: offer a button that empties the field (its label is o.clearLabel). o.max: latest date allowed.
+function pickField(kind, attrs, v, label, o = {}) {
+  v = v || "";
+  if (!finePtr()) return '<input class="in" type="' + kind + '" ' + attrs + (o.max ? ' max="' + o.max + '"' : "") + ' value="' + esc(v) + '" aria-label="' + esc(label) + '">';
+  const txt = kind === "time" ? fmtT(v) : fmtD(v);
+  return '<button type="button" class="in pk" data-a="pkOpen" data-pk="' + kind + '"' + (o.clear ? ' data-clr="1" data-clrl="' + esc(o.clearLabel || "Clear") + '"' : "") + (o.max ? ' data-max="' + o.max + '"' : "") +
+    " " + attrs + ' value="' + esc(v) + '" aria-label="' + esc(label) + '" aria-haspopup="dialog"><span>' + (txt ? esc(txt) : pkEmpty(kind)) + "</span>" + PK_ICON[kind] + "</button>";
+}
+function pkLabel(b) { const t = b.dataset.pk === "time" ? fmtT(b.value) : fmtD(b.value); b.firstElementChild.innerHTML = t ? esc(t) : pkEmpty(b.dataset.pk); }
+let pk = null;
+const pkFind = (p) => (p.b.isConnected ? p.b : $(p.sel));
+function openPick(b) {
+  closePick();
+  const kind = b.dataset.pk, v = b.value, t0 = today();
+  pk = { b, kind, v, orig: v, clr: !!b.dataset.clr, clrl: b.dataset.clrl || "Clear", max: b.dataset.max || "",
+    sel: "[data-pk]" + ["f", "i", "s", "k", "c"].map((n) => (b.dataset[n] != null ? "[data-" + n + '="' + b.dataset[n] + '"]' : "")).join("") + (b.id ? "#" + b.id : "") };
+  if (kind === "time") {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(v), now = loc(Date.now(), O());
+    pk.h = m ? +m[1] : now.getUTCHours(); pk.m = m ? +m[2] : Math.min(55, Math.round(now.getUTCMinutes() / 5) * 5);
+  } else pk.my = (/^\d{4}-\d{2}/.test(v) ? v : t0).slice(0, 7);
+  const back = document.createElement("div"), box = document.createElement("div");
+  back.id = "pkback"; box.id = "pk"; box.setAttribute("role", "dialog"); box.setAttribute("aria-label", b.getAttribute("aria-label") || "Pick");
+  back.appendChild(box); document.body.appendChild(back);
+  pkDraw();
+  const sel = $(".pki[aria-pressed=true], .pkd[aria-pressed=true]", box); if (sel) sel.focus({ preventScroll: true });
+}
+function pkDraw() {
+  const box = $("#pk"); if (!box || !pk) return;
+  const clr = pk.clr ? '<button class="btn ghost sm" data-a="pkClear">' + esc(pk.clrl) + "</button>" : "";
+  if (pk.kind === "time") {
+    const col = (t, arr, lab, cls) => '<div class="pkcol' + (cls || "") + '" role="group" aria-label="' + lab + '">' + arr.map(([n, l]) => '<button class="pki" data-a="pkT" data-t="' + t + '" data-v="' + n + '" aria-pressed="false">' + l + "</button>").join("") + "</div>";
+    box.innerHTML = '<div class="pkt">' + col("h", [...Array(12)].map((_, i) => [i + 1, i + 1]), "Hour") + col("m", [...Array(60)].map((_, i) => [i, pad(i)]), "Minute") + col("a", [[0, "AM"], [1, "PM"]], "AM or PM", " ap") + "</div>" +
+      '<div class="pkf">' + clr + '<span class="grow"></span><button class="btn sm" data-a="pkDone">Done</button></div>';
+    pkMark();
+  } else {
+    const [y, m] = pk.my.split("-").map(Number), lead = new Date(pk.my + "-01T00:00:00Z").getUTCDay(), dim = new Date(Date.UTC(y, m, 0)).getUTCDate(), t = today();
+    let g = WD.map((d) => '<span class="dw">' + d[0] + "</span>").join("") + "<span></span>".repeat(lead);
+    for (let d = 1; d <= dim; d++) {
+      const k = pk.my + "-" + pad(d);
+      g += '<button class="pkd' + (k === t ? " today" : "") + '" data-a="pkD" data-v="' + k + '" aria-pressed="' + (k === pk.v) + '"' + (pk.max && k > pk.max ? " disabled" : "") + ' aria-label="' + esc(fmtD(k)) + '">' + d + "</button>";
+    }
+    box.innerHTML = '<div class="pkh"><button data-a="pkM" data-v="-1" aria-label="Previous month">‹</button><b>' + MO[m - 1] + " " + y + '</b><button data-a="pkM" data-v="1" aria-label="Next month">›</button></div><div class="pkg">' + g + "</div>" +
+      '<div class="pkf"><button class="btn ghost sm" data-a="pkToday"' + (pk.max && t > pk.max ? " disabled" : "") + ">Today</button>" + clr + '<span class="grow"></span><button class="btn sm" data-a="pkDone">Close</button></div>';
+  }
+  const r = pk.b.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+  box.style.left = Math.min(Math.max(8, r.left), Math.max(8, innerWidth - w - 8)) + "px";
+  box.style.top = (r.bottom + 6 + h > innerHeight - 8 ? (r.top - h - 6 >= 8 ? r.top - h - 6 : Math.max(8, innerHeight - h - 8)) : r.bottom + 6) + "px";
+  $$(".pkcol", box).forEach((c) => { const x = $(".pki[aria-pressed=true]", c); if (x) c.scrollTop = x.offsetTop - (c.clientHeight - x.offsetHeight) / 2; });
+}
+function pkMark() {
+  $$("#pk .pki").forEach((x) => {
+    const n = +x.dataset.v, t = x.dataset.t;
+    x.setAttribute("aria-pressed", String(t === "h" ? (pk.h % 12 || 12) === n : t === "m" ? pk.m === n : (pk.h >= 12 ? 1 : 0) === n));
+  });
+}
+// Every pick shows in the field straight away; the form is told once, when the pop-up closes.
+function closePick() {
+  if (!pk) return;
+  const p = pk; pk = null;
+  const back = $("#pkback"); if (back) back.remove();
+  const b = pkFind(p);
+  if (!b) return;
+  b.value = p.v; pkLabel(b);
+  if (p.v !== p.orig) b.dispatchEvent(new Event("change", { bubbles: true }));
+  try { b.focus({ preventScroll: true }); } catch (e) {}
+}
+function pkSetTime() {
+  pk.v = pad(pk.h) + ":" + pad(pk.m);
+  const b = pkFind(pk); if (b) { b.value = pk.v; pkLabel(b); }
+  pkMark();
+}
+// A "New"-style button that can say which weekday the date falls on, for the repeat summary.
+function edRepText() {
+  if (!ed.rs) return "";
+  const f = ed.rs === "c" ? ed.cu : ed.rs === "wd" ? "w" : ed.rs, rep = { f, n: ed.rs === "c" ? ed.cn : 1 };
+  if (ed.rs === "wd") rep.days = [1, 2, 3, 4, 5];
+  else if (f === "m" && ed.doms.length) rep.doms = ed.doms.slice().sort((a, b) => a - b);
+  else if (f === "y" && ed.yd.length) rep.dates = ed.yd.slice().sort();
+  else if (f === "w") { const d = ed.days.length ? ed.days.slice().sort() : /^\d{4}-\d{2}-\d{2}$/.test(ed.dk) ? [new Date(ed.dk + "T00:00:00Z").getUTCDay()] : []; if (d.length) rep.days = d; }
+  let t = repText(rep);
+  if (f === "m" && !ed.doms.length && /^\d{4}-\d{2}-\d{2}$/.test(ed.dk)) t += " on the " + (+ed.dk.slice(8)) + ordSuffix(+ed.dk.slice(8));
+  return t + (ed.until ? untilText({ until: ed.until }) : ", with no end date");
+}
+const ordSuffix = (n) => ord(n).replace(/^\d+/, "");
+
 // ---------- task / event editor ----------
 let ed = null;
 function editItem(id, preset) {
@@ -1173,7 +1362,7 @@ function editItem(id, preset) {
   const it = ex ? JSON.parse(JSON.stringify(ex)) : newItem({ withRem: true, ...(preset || {}) });
   const r = it.rep, wd5 = r && r.f === "w" && r.days && r.days.length === 5 && [1, 2, 3, 4, 5].every((x) => r.days.includes(x));
   ed = { it, isNew: !ex, dk: it.at != null ? dayKey(it.at, o) : "", tm: it.at != null && !it.allDay ? hhmm(it.at) : "",
-    rs: !r ? "" : wd5 ? "wd" : (r.n || 1) > 1 ? "c" : r.f, cn: r ? r.n || 1 : 2, cu: r ? r.f : "d", days: r && r.days && !wd5 ? r.days.slice() : [], until: r && r.until ? r.until : "" };
+    rs: !r ? "" : wd5 ? "wd" : (r.n || 1) > 1 ? "c" : r.f, cn: r ? r.n || 1 : 2, cu: r ? r.f : "d", days: r && r.days && !wd5 ? r.days.slice() : [], doms: r && r.doms ? r.doms.slice() : [], yd: r && r.dates ? r.dates.slice() : [], repTxt: "", until: r && r.until ? r.until : "" };
   openSheet(ex ? "Edit" : "New", edBody(), saveEd, "Save");
 }
 // The occurrence "Skip this one" would skip: a task's current date, or an event's next one.
@@ -1186,7 +1375,13 @@ function skipBtn() {
   const cur = db.recs[ed.it.id], at = cur ? skipTarget(cur) : null;
   return at == null ? "" : '<button class="btn ghost sm" style="margin-top:10px" data-a="edSkip">Skip just this one (' + esc(fmtDay(at, O(), Date.now())) + ")</button>";
 }
-const edSugHtml = () => [...new Set([...(ed.ai || []), ...suggestIcons(ed.it.title)])].filter((e) => e !== ed.it.icon).slice(0, 6).map((e) => '<button class="emo" data-a="edIcon" data-v="' + e + '" aria-label="Use ' + e + '">' + e + "</button>").join("");
+const icBtn = (a, k, cur) => '<button class="icb" data-a="' + a + '" data-v="' + k + '" aria-pressed="' + (iconKey(cur) === k) + '" aria-label="Use the ' + k + ' icon">' + iconHtml(k) + "</button>";
+const icSugs = (ai, name, cur) => [...new Set([...(ai || []).map((x) => iconKey(x)), ...suggestIcons(name)])].filter((k) => k && k !== iconKey(cur)).slice(0, 6);
+const edSugHtml = () => icSugs(ed.ai, ed.it.title, ed.it.icon).map((k) => icBtn("edIcon", k, ed.it.icon)).join("");
+// Chosen icon, a few suggestions, and a full set to browse. a: pick, ai: suggest, more: toggle the full set.
+const iconPicker = (cur, sugs, a, ai, more, open, spanId) => '<div class="iconrow"><span class="icsel" aria-label="Chosen icon">' + (cur ? iconHtml(cur) : '<span class="ic none">–</span>') + '</span><span id="' + spanId + '">' + sugs + "</span>" +
+  '<button class="btn ghost sm" data-a="' + ai + '" aria-label="Suggest icons with AI">✨ Suggest</button><button class="btn ghost sm" data-a="' + more + '">' + (open ? "Fewer" : "More") + "</button>" + (cur ? '<button class="btn ghost sm" data-a="' + a + '" data-v="">None</button>' : "") + "</div>" +
+  (open ? ICON_GROUPS.map(([n, , l]) => '<div class="swl">' + n + '</div><div class="icgrid">' + l.map((k) => icBtn(a, k, cur)).join("") + "</div>").join("") : "");
 function remRow(r, i) {
   const mode = r.at != null ? "x" : r._c || !PRE.includes(r.off) ? "c" : String(r.off), m = r.off || 0;
   const u = m && m % 10080 === 0 ? 10080 : m && m % 1440 === 0 ? 1440 : m && m % 60 === 0 ? 60 : 1;
@@ -1196,32 +1391,42 @@ function remRow(r, i) {
     '</select><button class="x" data-a="remDel" data-i="' + i + '" aria-label="Remove reminder">×</button></div>' +
     (mode === "c" ? '<div class="r2"><input class="in" type="number" min="1" inputmode="numeric" data-f="remN" data-i="' + i + '" value="' + (m / u || 20) + '" aria-label="How many"><select class="in" data-f="remU" data-i="' + i + '" aria-label="Unit">' +
       opts([[1, "minutes before"], [60, "hours before"], [1440, "days before"], [10080, "weeks before"]], u) + "</select></div>" : "") +
-    (mode === "x" ? '<div class="r2"><input class="in" type="datetime-local" data-f="remAt" data-i="' + i + '" value="' + dtl(r.at) + '" aria-label="Exact time"></div>' : "") +
+    (mode === "x" ? (finePtr() ? '<div class="r2">' + pickField("date", 'data-f="remAtD" data-i="' + i + '"', dayKey(r.at, O()), "Reminder date") + pickField("time", 'data-f="remAtT" data-i="' + i + '"', hhmm(r.at), "Reminder time") + "</div>"
+      : '<div class="r2"><input class="in" type="datetime-local" data-f="remAt" data-i="' + i + '" value="' + dtl(r.at) + '" aria-label="Exact time"></div>') : "") +
     chRow("remCh", r.ch, ' data-i="' + i + '"') + "</div>";
+}
+// Event length: a preset, your own number of minutes, or the exact moment it ends. All three edit the same length.
+function durBlock() {
+  const it = ed.it, o = O(), st = keyTs(ed.dk, o, ...ed.tm.split(":").map(Number)), cur = it.dur || 60, en = st + cur * MIN, P = [15, 30, 45, 60, 90, 120, 180, 240], custom = ed.durC || !P.includes(cur);
+  return '<select class="in" data-f="dur" data-c="edDur" style="margin-top:8px" aria-label="Length">' + opts(P.map((n) => [n, dur(n) + " long"]).concat([["c", "Custom…"]]), custom ? "c" : cur) + "</select>" +
+    (custom ? '<input class="in" style="margin-top:8px" type="number" min="1" max="14400" inputmode="numeric" data-f="durN" data-c="edDurN" placeholder="Minutes" value="' + cur + '" aria-label="Length in minutes">' : "") +
+    '<div class="r2" style="margin-top:8px;align-items:center"><span class="hint" style="flex:none">Ends on</span>' + pickField("date", 'data-f="ek" data-c="edEnd"', dayKey(en, o), "End date") + pickField("time", 'data-f="et" data-c="edEnd"', hhmm(en), "End time") + "</div>";
 }
 function edBody() {
   const it = ed.it, t = today(), ev = it.kind === "event", wk = ed.rs === "w" || (ed.rs === "c" && ed.cu === "w");
   return '<input class="in title" data-f="title" list="names" autocomplete="off" placeholder="' + (ev ? "What’s happening?" : "What needs doing?") + '" value="' + esc(it.title) + '"' + (ed.isNew ? " autofocus" : "") + ">" +
-    '<div class="iconrow" style="margin-top:10px"><input class="in icn" data-f="icon" maxlength="8" value="' + esc(it.icon || "") + '" placeholder="🙂" aria-label="Icon, one emoji (optional)"><span id="edSug">' + edSugHtml() +
-    '</span><button class="btn ghost sm" data-a="edIconAi" aria-label="Suggest icons with AI">✨ Suggest</button></div>' +
+    '<div style="margin-top:10px">' + iconPicker(it.icon, edSugHtml(), "edIcon", "edIconAi", "edIconMore", ed.icMore, "edSug") + "</div>" +
     (ev ? "" : '<div class="f"><input class="in" data-f="step" placeholder="Tiniest first step (optional), e.g. “open the doc”" value="' + esc(it.step || "") + '" aria-label="First tiny step"></div>') +
     '<div class="f chips">' + chipBtn("edKind", "task", "Task", !ev) + chipBtn("edKind", "event", "Event", ev) + "</div>" +
     '<div class="f"><label>When</label><div class="chips" style="margin-bottom:8px">' + [["", "No date"], [t, "Today"], [addDays(t, 1), "Tomorrow"], [addDays(t, 7), "Next week"]].map(([v, l]) => chipBtn("edDk", v, l, ed.dk === v && !(v === "" && it.shelf))).join("") + (ev ? "" : chipBtn("edShelf", "1", "Meaning to", !!it.shelf && !ed.dk)) +
-    '</div><div class="r2"><input class="in" type="date" data-f="dk" data-c="redraw" value="' + ed.dk + '" aria-label="Date"><input class="in" type="time" data-f="tm" data-c="redraw" value="' + ed.tm + '" aria-label="Time, leave empty for all day"></div>' +
-    (ev && ed.tm ? '<select class="in" data-f="dur" style="margin-top:8px" aria-label="Length">' + opts([[15, "15 minutes long"], [30, "30 minutes long"], [45, "45 minutes long"], [60, "1 hour long"], [90, "1.5 hours long"], [120, "2 hours long"], [180, "3 hours long"], [240, "4 hours long"]], it.dur || 60) + "</select>" : "") +
+    '</div><div class="r2">' + pickField("date", 'data-f="dk" data-c="redraw"', ed.dk, "Date", { clear: true, clearLabel: "No date" }) + pickField("time", 'data-f="tm" data-c="redraw"', ed.tm, "Time, leave empty for all day", { clear: true, clearLabel: "All day" }) + "</div>" +
+    (ev && ed.tm && ed.dk ? durBlock() : "") +
     (ed.dk && !ed.tm ? '<p class="hint" style="margin-top:6px">No time set, so this is all day. Reminders count from ' + esc(set().alldayAt) + ".</p>" : "") + "</div>" +
+    (ev ? "" : '<div class="f"><span class="lab">Takes about</span><select class="in" data-f="est" data-c="edEst" aria-label="Estimate">' + opts([[0, "Not sure"]].concat([...new Set([...presets("guesses"), ...(it.est ? [it.est] : [])])].sort((a, b) => a - b).map((n) => [n, dur(n)]), [["c", "Custom…"]]), ed.estC ? "c" : it.est || 0) + "</select>" +
+    (ed.estC ? '<input class="in" style="margin-top:8px" type="number" min="1" max="6000" inputmode="numeric" data-f="estN" id="edEstN" placeholder="Minutes" value="' + (it.est || "") + '" aria-label="Your own estimate in minutes">' : "") + "</div>") +
     '<div class="f"><label>Repeat</label><select class="in" data-f="rs" data-c="redraw" aria-label="Repeat">' + opts([["", "Doesn’t repeat"], ["d", "Daily"], ["wd", "Weekdays (Mon to Fri)"], ["w", "Weekly"], ["m", "Monthly"], ["y", "Yearly"], ["c", "Custom…"]], ed.rs) + "</select>" +
     (ed.rs === "c" ? '<div class="r2" style="margin-top:8px"><input class="in" type="number" min="1" inputmode="numeric" data-f="cn" value="' + ed.cn + '" aria-label="Every how many"><select class="in" data-f="cu" data-c="redraw" aria-label="Unit">' + opts([["d", "days"], ["w", "weeks"], ["m", "months"], ["y", "years"]], ed.cu) + "</select></div>" : "") +
     (wk ? '<div class="chips" style="margin-top:8px">' + WD.map((d, i) => chipBtn("edWd", i, d, ed.days.includes(i))).join("") + "</div>" : "") +
-    (ed.rs ? '<div class="r2" style="margin-top:8px;align-items:center"><span class="hint" style="flex:none">Ends on</span><input class="in" type="date" data-f="until" value="' + esc(ed.until) + '" aria-label="Repeat ends on, empty for never"></div><p class="hint" style="margin-top:6px">Leave the end date empty to repeat forever.</p>' : "") +
+    (ed.rs === "m" || (ed.rs === "c" && ed.cu === "m") ? '<div class="swl" style="margin-top:10px">On these dates of the month</div><div class="chips dgrid">' + [...Array(31)].map((_, i) => chipBtn("edDom", i + 1, i + 1, ed.doms.includes(i + 1))).join("") + '</div><p class="hint" style="margin-top:6px">Pick one or more. Pick none to use the date above. Short months use their last day.</p>' : "") +
+    (ed.rs === "y" || (ed.rs === "c" && ed.cu === "y") ? '<div class="swl" style="margin-top:10px">On these dates of the year</div><div class="chips">' + ed.yd.slice().sort().map((x) => { const [m, d] = x.split("-").map(Number); return '<button class="chip" data-a="edYDel" data-v="' + x + '" aria-label="Remove ' + d + " " + MO[m - 1] + '">' + d + " " + MO[m - 1] + " ×</button>"; }).join("") + '</div><div class="r2" style="margin-top:8px"><select class="in" id="edYm" aria-label="Month">' + opts(MO.map((n, i) => [i + 1, n]), 1) + '</select><select class="in" id="edYd" aria-label="Day">' + opts([...Array(31)].map((_, i) => [i + 1, i + 1]), 1) + '</select><button class="btn soft" style="flex:none" data-a="edYAdd">Add date</button></div><p class="hint" style="margin-top:6px">Add as many as you like. Add none to use the date above.</p>' : "") +
+    '<div class="r2" style="margin-top:10px"><input class="in" data-f="repTxt" id="edRepTxt" placeholder="Or describe it: every 2nd of January and March" value="' + esc(ed.repTxt || "") + '" aria-label="Describe how it repeats"><button class="btn ghost sm" style="flex:none" data-a="edRepAi">✨ Fill in</button></div><div class="msg" id="edRepMsg"></div>' +
+    (ed.rs ? '<div class="r2" style="margin-top:8px;align-items:center"><span class="hint" style="flex:none">Ends on</span>' + pickField("date", 'data-f="until" data-c="redraw"', ed.until, "Repeat ends on, empty for never", { clear: true, clearLabel: "Never" }) + '</div><p class="hint" style="margin-top:6px">↻ ' + esc(edRepText()) + (ed.rs === "c" ? ".<br>Custom: pick how many days, weeks, months or years sit between repeats. With weeks you can also choose the days." : ".") + " Leave the end date empty to repeat forever.</p>" : "") +
     skipBtn() + "</div>" +
     '<div class="f"><label>Reminders</label>' + it.rem.map(remRow).join("") + '<button class="btn soft sm" data-a="remAdd">+ Add reminder</button>' +
     (it.rem.some((r) => r.at == null) && !ed.dk ? '<p class="hint" style="margin-top:6px">Pick a date above, or these reminders have nothing to count from.</p>' : "") +
     warn([...new Set(it.rem.flatMap((r) => r.ch))]) + "</div>" +
     (ev ? "" : '<div class="f"><label>If I ignore it</label><select class="in" data-f="nag" aria-label="Keep nudging">' + opts([[0, "Remind once"], [5, "Nudge every 5 min until done (up to 5 times)"], [10, "Nudge every 10 min until done (up to 5 times)"], [30, "Nudge every 30 min until done (up to 5 times)"]], it.nag || 0) + "</select></div>") +
-    '<div class="f r2"><div><span class="lab">List</span><select class="in" data-f="list" data-c="edList" aria-label="List">' + opts([["", "Inbox"]].concat(lists().map((l) => [l.id, l.name]), [["__new", "+ New list…"]]), ed.newList ? "__new" : it.list) + "</select></div>" +
-    '<div><span class="lab">Takes about</span><select class="in" data-f="est" data-c="edEst" aria-label="Estimate">' + opts([[0, "Not sure"]].concat([...new Set([...presets("guesses"), ...(it.est ? [it.est] : [])])].sort((a, b) => a - b).map((n) => [n, dur(n)]), [["c", "Custom…"]]), ed.estC ? "c" : it.est || 0) + "</select>" +
-    (ed.estC ? '<input class="in" style="margin-top:8px" type="number" min="1" max="6000" inputmode="numeric" data-f="estN" id="edEstN" placeholder="Minutes" value="' + (it.est || "") + '" aria-label="Your own estimate in minutes">' : "") + "</div></div>" +
+    '<div class="f"><span class="lab">List</span><select class="in" data-f="list" data-c="edList" aria-label="List">' + opts([["", "Inbox"]].concat(lists().map((l) => [l.id, l.name]), [["__new", "+ New list…"]]), ed.newList ? "__new" : it.list) + "</select></div>" +
     (ed.newList ? '<div class="r2" style="margin-top:8px"><input class="in" id="edNewList" type="text" autocomplete="off" placeholder="Name of the new list" aria-label="Name of the new list"><button class="btn" style="flex:none" data-a="edListAdd">Create</button></div>' : "") +
     (ev ? "" : '<div class="f"><label>Priority</label><div class="chips">' + ["None", "Low", "Medium", "High"].map((l, i) => chipBtn("edPri", i, l, (it.pri || 0) === i)).join("") + "</div></div>" +
       '<div class="f"><label>Energy it needs</label><div class="chips">' + [["", "Not set"], ["low", "Low"], ["med", "Medium"], ["high", "High"]].map(([v, l]) => chipBtn("edEn", v, l, (it.energy || "") === v)).join("") + "</div></div>") +
@@ -1237,7 +1442,7 @@ function edBody() {
 }
 function readForm() {
   if (!ed) return;
-  const it = ed.it, o = O();
+  const it = ed.it, o = O(), rdt = {};
   for (const el of $$("#sheet [data-f]")) {
     const f = el.dataset.f, v = el.value, i = +el.dataset.i;
     if (f === "list") { if (v !== "__new") it.list = v; }
@@ -1245,9 +1450,12 @@ function readForm() {
     else if (f === "icon") it.icon = firstGrapheme(v);
     else if (f === "left") it.left = v;
     else if (f === "until") ed.until = v;
+    else if (f === "repTxt") ed.repTxt = v;
     else if (f === "dk" || f === "tm" || f === "rs" || f === "cu") ed[f] = v;
     else if (f === "cn") ed.cn = Math.max(1, Math.floor(+v) || 1);
-    else if (f === "dur" || f === "nag") it[f] = +v;
+    else if (f === "dur") { if (v !== "c") it.dur = +v; }
+    else if (f === "durN") { const n = Math.floor(+v); if (n >= 1) it.dur = Math.min(14400, n); }
+    else if (f === "nag") it[f] = +v;
     else if (f === "est") { if (v !== "c") it.est = +v; }
     else if (f === "estN") { const n = Math.floor(+v); if (n >= 1) it.est = Math.min(6000, n); }
     else if (f === "tags") it.tags = [...new Set(v.split(/[,\s]+/).map((x) => x.replace(/^#/, "").trim().toLowerCase()).filter(Boolean))];
@@ -1255,6 +1463,7 @@ function readForm() {
     else if (f === "remN" && it.rem[i]) it.rem[i]._n = Math.max(1, Math.floor(+v) || 1);
     else if (f === "remU" && it.rem[i]) it.rem[i].off = (it.rem[i]._n || 1) * +v;
     else if (f === "remAt" && it.rem[i] && v) { const [d, tm] = v.split("T"); it.rem[i].at = keyTs(d, o, ...tm.split(":").map(Number)); }
+    else if ((f === "remAtD" || f === "remAtT") && it.rem[i] && v) { const x = rdt[i] = rdt[i] || {}; x[f] = v; if (x.remAtD && x.remAtT) it.rem[i].at = keyTs(x.remAtD, o, ...x.remAtT.split(":").map(Number)); }
     else if (f === "subNew" && v.trim()) { it.subs.push({ id: uid(), t: v.trim(), d: 0 }); el.value = ""; }
   }
 }
@@ -1279,7 +1488,9 @@ function saveEd() {
     const f = e.rs === "c" ? e.cu : e.rs === "wd" ? "w" : e.rs, rep = { f, n: e.rs === "c" ? e.cn : 1 };
     if (e.rs === "wd") rep.days = [1, 2, 3, 4, 5];
     else if (f === "w" && e.days.length) rep.days = e.days.slice().sort();
-    if (f === "m") rep.dom = loc(it.at, o).getUTCDate();
+    if (f === "m") { rep.dom = loc(it.at, o).getUTCDate(); if (e.doms.length) rep.doms = e.doms.slice().sort((a, b) => a - b); }
+    if (f === "y" && e.yd.length) rep.dates = e.yd.slice().sort();
+    if ((rep.doms && !rep.doms.includes(loc(it.at, o).getUTCDate())) || (rep.dates && !rep.dates.includes(dayKey(it.at, o).slice(5)))) it.at = step(it.at - DAY, rep, o); // start on the first matching date
     if (rep.days) for (let g = 0; g < 7 && !rep.days.includes(loc(it.at, o).getUTCDay()); g++) it.at += DAY;
     if (e.until && e.until >= dayKey(it.at, o)) rep.until = e.until;
     it.rep = rep;
@@ -1296,20 +1507,18 @@ function editHabit(id) {
   hd.rems = habitTimes(hd); delete hd.remAt;
   openSheet(ex ? "Edit habit" : "New habit", hdBody(), saveHabit, "Save");
 }
-const sugHtml = () => [...new Set([...(hd._ai || []), ...suggestIcons(hd.name)])].filter((e) => e !== hd.icon).slice(0, 6).map((e) => '<button class="emo" data-a="hdIcon" data-v="' + e + '" aria-label="Use ' + e + '">' + e + "</button>").join("");
+const sugHtml = () => icSugs(hd._ai, hd.name, hd.icon).map((k) => icBtn("hdIcon", k, hd.icon)).join("");
 function hdBody() {
   const freq = hd.freq || 1, tags = tagGroups(habits()).filter((g) => g.key && g.key !== tagKey(hd.tag)).map((g) => g.label);
   return '<input class="in title" data-f="name" id="hdName" list="names" autocomplete="off" placeholder="e.g. Drink water" value="' + esc(hd.name) + '"' + (hd.isNew ? " autofocus" : "") + ">" +
-    '<div class="f"><label>Icon</label><div class="iconrow"><input class="in icn" data-f="icon" maxlength="8" value="' + esc(hd.icon || "") + '" placeholder="🙂" aria-label="Icon, one emoji"><span id="hdSug">' + sugHtml() +
-    '</span><button class="btn ghost sm" data-a="hdIconAi" aria-label="Suggest icons with AI">✨ Suggest</button><button class="btn ghost sm" data-a="hdEmoji">' + (hd._em ? "Fewer" : "More") + "</button></div>" +
-    (hd._em ? EMOJI_GROUPS.map(([n, list]) => '<div class="swl">' + n + '</div><div class="emojis">' + list.split(" ").map((e) => '<button class="emo" data-a="hdIcon" data-v="' + e + '" aria-label="Use ' + e + '">' + e + "</button>").join("") + "</div>").join("") : "") + "</div>" +
+    '<div class="f"><label>Icon</label>' + iconPicker(hd.icon, sugHtml(), "hdIcon", "hdIconAi", "hdEmoji", hd._em, "hdSug") + "</div>" +
     '<div class="f"><label>Tag</label><input class="in" data-f="tag" autocomplete="off" placeholder="e.g. health, study" value="' + esc(hd.tag || "") + '" aria-label="Tag">' +
     (tags.length ? '<div class="chips" style="margin-top:8px">' + tags.map((t) => '<button class="chip" data-a="hdTag" data-v="' + esc(t) + '">#' + esc(t) + "</button>").join("") + "</div>" : "") + "</div>" +
     '<div class="f"><label>Times per day</label><div class="stepper"><button data-a="hdFreq" data-v="-1" aria-label="Fewer times">−</button><b>' + freq + '</b><button data-a="hdFreq" data-v="1" aria-label="More times">+</button><span class="hint">' +
     (freq === 1 ? "Once a day" : "Tap " + freq + " times to finish the day") + "</span></div></div>" +
     '<div class="f"><label>Colour</label>' + swatches("hdColor", hd.color) + "</div>" +
-    '<div class="f"><label>Reminders</label>' + hd.rems.map((t, i) => '<div class="r2" style="margin-bottom:8px;align-items:center"><input class="in" type="time" data-f="rem" data-i="' + i + '" value="' + esc(t) + '" aria-label="Reminder ' + (i + 1) +
-      '"><button class="x" data-a="hdRemDel" data-i="' + i + '" aria-label="Remove reminder ' + (i + 1) + '">×</button></div>').join("") +
+    '<div class="f"><label>Reminders</label>' + hd.rems.map((t, i) => '<div class="r2" style="margin-bottom:8px;align-items:center">' + pickField("time", 'data-f="rem" data-i="' + i + '"', t, "Reminder " + (i + 1)) +
+      '<button class="x" data-a="hdRemDel" data-i="' + i + '" aria-label="Remove reminder ' + (i + 1) + '">×</button></div>').join("") +
     (hd.rems.length < freq ? '<button class="btn soft sm" data-a="hdRemAdd">+ Add reminder time</button>' : "") +
     '<p class="hint" style="margin:6px 0 8px">' + (freq === 1 ? "One reminder a day." : "Up to " + freq + " reminders, one for each time.") + " A reminder is skipped once you are already that far along for the day.</p>" +
     (hd.rems.length ? chRow("hdCh", hd.remCh) + warn(hd.remCh || []) : "") + "</div>" +
@@ -1403,13 +1612,13 @@ function settingsBody() {
     '<details class="card grp"><summary>Reminder defaults</summary>' +
     '<span class="lab">New items remind me</span><select class="in" data-s="defOff">' + opts(PRE.map((p) => [p, remText({ off: p })]), s.defOff) + "</select>" +
     '<span class="lab" style="margin-top:12px">Through</span>' + chRow("sDefCh", s.defCh) +
-    '<span class="lab" style="margin-top:12px">All-day items count from</span><input class="in" type="time" data-s="alldayAt" value="' + esc(s.alldayAt) + '">' +
-    '<span class="lab" style="margin-top:12px">Morning plan at</span><input class="in" type="time" data-s="digestAt" value="' + esc(s.digestAt || "") + '"><div style="height:8px"></div>' + chRow("sDigCh", s.digestCh) +
+    '<span class="lab" style="margin-top:12px">All-day items count from</span>' + pickField("time", 'data-s="alldayAt"', s.alldayAt, "All-day items count from") + '' +
+    '<span class="lab" style="margin-top:12px">Morning plan at</span>' + pickField("time", 'data-s="digestAt"', s.digestAt || "", "Morning plan time", { clear: true, clearLabel: "Turn off" }) + '<div style="height:8px"></div>' + chRow("sDigCh", s.digestCh) +
     '<p class="hint" style="margin-top:6px">One message a day with what is planned and what carried over. Clear the time to turn it off.</p>' +
-    '<span class="lab" style="margin-top:12px">Quiet hours</span><div class="r2"><div><span class="hint">From</span><input class="in" type="time" data-s="quietFrom" value="' + esc(s.quietFrom || "") + '" aria-label="Quiet hours start"></div><div><span class="hint">To</span><input class="in" type="time" data-s="quietTo" value="' + esc(s.quietTo || "") + '" aria-label="Quiet hours end"></div></div>' +
+    '<span class="lab" style="margin-top:12px">Quiet hours</span><div class="r2"><div><span class="hint">From</span>' + pickField("time", 'data-s="quietFrom"', s.quietFrom || "", "Quiet hours start", { clear: true }) + '</div><div><span class="hint">To</span>' + pickField("time", 'data-s="quietTo"', s.quietTo || "", "Quiet hours end", { clear: true }) + '</div></div>' +
     '<p class="hint" style="margin-top:6px">Reminders due in this window wait and arrive when it ends. Anything set as an Alarm still comes through. Clear both times to turn it off.</p></details>' +
 
-    '<details class="card grp"><summary>My day and the timer</summary><div class="r2"><div><span class="lab">Day starts</span><input class="in" type="time" data-s="dayStart" value="' + esc(s.dayStart) + '"></div><div><span class="lab">Day ends</span><input class="in" type="time" data-s="dayEnd" value="' + esc(s.dayEnd) + '"></div></div>' +
+    '<details class="card grp"><summary>My day and the timer</summary><div class="r2"><div><span class="lab">Day starts</span>' + pickField("time", 'data-s="dayStart"', s.dayStart, "Day starts") + '</div><div><span class="lab">Day ends</span>' + pickField("time", 'data-s="dayEnd"', s.dayEnd, "Day ends") + '</div></div>' +
     '<p class="hint" style="margin-top:6px">Sets the “left today” bar on the Today tab.</p><span class="lab" style="margin-top:12px">Chime while a timer runs</span><select class="in" data-s="chime">' + opts([[0, "Off"], [5, "Every 5 min"], [10, "Every 10 min"], [15, "Every 15 min"]], s.chime) + "</select></details>" +
 
     '<details class="card grp"><summary>Look and sound</summary><span class="lab">Theme</span><select class="in" data-s="theme">' + opts([["auto", "Match my device"], ["light", "Light"], ["dark", "Dark"]], s.theme) + "</select>" +
@@ -1470,7 +1679,7 @@ function reviewBody() {
   if (hs.length) {
     const days = Math.min(7, Math.max(1, Math.floor((Math.min(now, to - 1) - from) / DAY) + 1));
     h += '<div class="sec">Habits</div><div class="card vz">' + hs.map((x) => { let n = 0; for (let i = 0; i < 7; i++) if (habitDone(x, addDays(ws, i))) n++;
-      return '<div class="vrow"><span>' + esc((x.icon ? x.icon + " " : "") + x.name) + '</span><i><b style="width:' + Math.round((100 * n) / days) + '%"></b></i><em>' + n + "/" + days + " days</em></div>"; }).join("") + "</div>";
+      return '<div class="vrow"><span>' + iconHtml(x.icon) + esc(x.name) + '</span><i><b style="width:' + Math.round((100 * n) / days) + '%"></b></i><em>' + n + "/" + days + " days</em></div>"; }).join("") + "</div>";
   }
   const hist = all("hist").filter((x) => x.at >= from && x.at < to);
   if (hist.length) { let e = 0, a = 0; for (const x of hist) { e += x.est; a += x.actual; }
@@ -1490,7 +1699,7 @@ function reviewBody() {
 }
 
 // ---------- focus history and charts ----------
-const focusName = (l) => { const r = db.recs[l.ref]; return r ? (r.icon ? r.icon + " " : "") + (r.title || r.name) : l.ref ? String(l.title || "").replace(/^Focused \d+ min:? ?/, "") || "Removed item" : "No specific task"; };
+const focusName = (l) => { const r = db.recs[l.ref]; return r ? (r.title || r.name) : l.ref ? String(l.title || "").replace(/^Focused \d+ min:? ?/, "") || "Removed item" : "No specific task"; };
 const focusTags = (l) => { const r = db.recs[l.ref]; return !r ? [] : r.type === "habit" ? (r.tag ? [tagKey(r.tag)] : []) : (r.tags || []).map(tagKey); };
 function foLogBody() {
   const o = O(), now = Date.now(), L = logs().filter((l) => l.k === "focus").sort((a, b) => b.at - a.at);
@@ -1586,7 +1795,7 @@ function importTally(d) {
       if (n > 0) { dn[k] = Math.max(dn[k] || 0, Math.min(n, 999)); total += n; }
     }
     put({ id, type: "habit", name: String(c.name || "Untitled"), tag: String(c.tag || ""), color: /^#[0-9a-f]{3,8}$/i.test(c.color || "") ? c.color : COLORS[4],
-      icon: firstGrapheme(c.icon === undefined ? suggestIcons(c.name)[0] || "" : c.icon), freq, done: dn, rems: ex ? habitTimes(ex) : [], remCh: ex ? ex.remCh : [], ord: ex ? ex.ord : base + i, created: Date.parse(c.createdAt) || Date.now() });
+      icon: c.icon === undefined ? suggestIcons(c.name)[0] || "" : firstGrapheme(c.icon), freq, done: dn, rems: ex ? habitTimes(ex) : [], remCh: ex ? ex.remCh : [], ord: ex ? ex.ord : base + i, created: Date.parse(c.createdAt) || Date.now() });
   });
   for (const e of Array.isArray(d.log) ? d.log : []) { // the old app's "Saved entries"
     const id = "te-" + String(e.id || "");
@@ -1637,8 +1846,14 @@ function confetti(el, n = 16) {
     $("#fx").appendChild(c); setTimeout(() => c.remove(), 950);
   }
 }
+function ripple(el) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const p = spot(el), d = document.createElement("i");
+  d.className = "rp"; d.style.left = p.x + "px"; d.style.top = p.y + "px";
+  $("#fx").appendChild(d); setTimeout(() => d.remove(), 650);
+}
 function celebrate(xp, el, levelBefore, big = true) {
-  const p = spot(el);
+  const p = spot(el); ripple(el);
   floatXp(xp, el); if (big) confetti(el);
   beep(big ? [523, 784] : [523]);
   if (navigator.vibrate) navigator.vibrate(big ? 30 : 12);
@@ -1688,6 +1903,20 @@ const A = {
   tab(el) { setTab(el.dataset.v); },
   settings: () => openSettings(),
   closeSheet: () => closeSheet(),
+  pkOpen(el) { openPick(el); },
+  pkT(el) {
+    if (!pk) return;
+    const t = el.dataset.t, n = +el.dataset.v;
+    if (t === "h") pk.h = (n % 12) + (pk.h >= 12 ? 12 : 0);
+    else if (t === "m") pk.m = n;
+    else pk.h = (pk.h % 12) + (n ? 12 : 0);
+    pkSetTime();
+  },
+  pkD(el) { if (pk) { pk.v = el.dataset.v; closePick(); } },
+  pkM(el) { if (!pk) return; const [y, m] = pk.my.split("-").map(Number); pk.my = new Date(Date.UTC(y, m - 1 + +el.dataset.v, 1)).toISOString().slice(0, 7); pkDraw(); },
+  pkToday() { if (pk) { pk.v = today(); closePick(); } },
+  pkClear() { if (pk) { pk.v = ""; closePick(); } },
+  pkDone() { closePick(); },
   cancelSheet() { ed = hd = ld = null; closeSheet(true); },
   toggle(el) { toggleTask(el.dataset.id, el); done(); },
   edit(el) { editItem(el.dataset.id); },
@@ -1732,6 +1961,9 @@ const A = {
   },
   toggleDone() { ui.showDone = !ui.showDone; render(); },
   filter(el) { ui.filter = el.dataset.v; render(); },
+  listsMore() { openSheet("Lists", listsBody(), null, "Close"); },
+  viewMore() { openSheet("Show", viewsBody(), null, "Close"); },
+  viewPick(el) { ui.filter = el.dataset.v; closeSheet(true); },
   listNew: () => editList(),
   listEdit: (el) => editList(el.dataset.id),
   ldColor(el) { ld.name = $("#sheet [data-f=name]").value; ld.color = el.dataset.v || el.value; setBody(ld.body()); },
@@ -1764,6 +1996,7 @@ const A = {
     toast("Deleted " + prev.length + (prev.length === 1 ? " habit." : " habits."), () => { for (const h of prev) put({ ...h, del: 0 }); });
     done();
   },
+  calHab(el) { cycleDay(el.dataset.id, ui.sel, el); done(); },
   dayCycle(el) { cycleDay(el.dataset.id, dayK, el); checkQuests(); setBody(dayBody()); },
   tapSave() {
     const s = set();
@@ -1904,6 +2137,7 @@ const A = {
       setBody(edBody()); sMsg("edAiMsg", "Added " + r.steps.length + " suggested steps. Remove any you don’t want.", "ok");
     } catch (e) { sMsg("edAiMsg", e.message, "bad"); }
   },
+  edIconMore() { readForm(); ed.icMore = !ed.icMore; setBody(edBody()); },
   edIcon(el) { readForm(); ed.it.icon = el.dataset.v; setBody(edBody()); },
   async edIconAi() {
     readForm();
@@ -1958,6 +2192,23 @@ const A = {
     toast("Added " + lines.length + (lines.length === 1 ? " task" : " tasks") + " to your Inbox."); done();
   },
   // editor
+  edDom(el) { readForm(); const n = +el.dataset.v; ed.doms = ed.doms.includes(n) ? ed.doms.filter((x) => x !== n) : [...ed.doms, n]; setBody(edBody()); },
+  edYAdd() { readForm(); const m = +$("#edYm").value, d = +$("#edYd").value, x = pad(m) + "-" + pad(d); if (!ed.yd.includes(x)) ed.yd.push(x); setBody(edBody()); },
+  edYDel(el) { readForm(); ed.yd = ed.yd.filter((x) => x !== el.dataset.v); setBody(edBody()); },
+  async edRepAi() {
+    readForm();
+    const txt = (ed.repTxt || "").trim(), cur = ed;
+    if (!txt) return sMsg("edRepMsg", "Describe how it should repeat first.", "bad");
+    sMsg("edRepMsg", "Working it out…");
+    try {
+      const r = await aiAsk({ kind: "repeat", text: txt }), rep = cleanRep(r.rep);
+      if (!rep || ed !== cur) return;
+      const wd5 = rep.f === "w" && rep.days && rep.days.length === 5 && [1, 2, 3, 4, 5].every((x) => rep.days.includes(x));
+      ed.cu = rep.f; ed.cn = rep.n; ed.days = rep.f === "w" && rep.days && !wd5 ? rep.days : []; ed.doms = rep.doms || []; ed.yd = rep.dates || [];
+      ed.rs = rep.n > 1 ? "c" : wd5 && rep.n === 1 ? "wd" : rep.f;
+      setBody(edBody()); sMsg("edRepMsg", "Set to: " + edRepText() + ". Check it, then save.", "ok");
+    } catch (e) { if (ed === cur) sMsg("edRepMsg", e.message, "bad"); }
+  },
   edKind(el) { readForm(); ed.it.kind = el.dataset.v; setBody(edBody()); },
   edDk(el) { readForm(); ed.dk = el.dataset.v; ed.it.shelf = 0; if (!ed.dk) ed.tm = ""; setBody(edBody()); },
   edSkip() {
@@ -2084,6 +2335,17 @@ const C = {
   hdColor: (el) => A.hdColor(el),
   ldColor: (el) => A.ldColor(el),
   redraw() { readForm(); setBody(edBody()); },
+  edDur(el) { readForm(); ed.durC = el.value === "c"; setBody(edBody()); const n = $('#sheet [data-f="durN"]'); if (n) n.focus(); },
+  edDurN() { readForm(); setBody(edBody()); },
+  edEnd() {
+    readForm();
+    const o = O(), v = (f) => ($('#sheet [data-f="' + f + '"]') || {}).value || "";
+    if (ed.dk && ed.tm && v("ek") && v("et")) {
+      const st = keyTs(ed.dk, o, ...ed.tm.split(":").map(Number)), en = keyTs(v("ek"), o, ...v("et").split(":").map(Number));
+      if (en > st) ed.it.dur = Math.min(14400, Math.round((en - st) / MIN)); else toast("It has to end after it starts.");
+    }
+    setBody(edBody());
+  },
   edEst(el) { readForm(); ed.estC = el.value === "c"; setBody(edBody()); const n = $("#edEstN"); if (n) n.focus(); },
   edList(el) { readForm(); ed.newList = el.value === "__new"; setBody(edBody()); const n = $("#edNewList"); if (n) n.focus(); },
   remWhen(el) {
@@ -2098,6 +2360,7 @@ const C = {
 };
 
 document.addEventListener("click", (e) => {
+  if (e.target.id === "pkback") { e.preventDefault(); return closePick(); } // a click outside only closes the picker
   if (e.target.id === "sheet") return closeSheet();
   const el = e.target.closest("[data-a]");
   if (el && A[el.dataset.a]) { if (el.tagName !== "LABEL") e.preventDefault(); A[el.dataset.a](el, e); }
@@ -2127,10 +2390,12 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   const el = e.target;
+  if (pk && (e.key === "Escape" || e.key === "Tab")) { if (e.key === "Escape") e.preventDefault(); closePick(); return; }
   if (e.key === "Enter" && el.id === "qa") { e.preventDefault(); A.qaAdd(); }
   else if (e.key === "Enter" && el.id === "subNew") { e.preventDefault(); A.subAdd(); }
   else if (e.key === "Enter" && (el.id === "hdName" || (el.dataset && el.dataset.f === "title"))) { e.preventDefault(); closeSheet(); }
   else if (e.key === "Enter" && { nwFirst: 1, nwAdd: 1, nwShrink: 1, nwPark: 1 }[el.id]) { e.preventDefault(); A[{ nwFirst: "nwFirst", nwAdd: "nwAdd", nwShrink: "nwShrinkGo", nwPark: "nwParkGo" }[el.id]](); }
+  else if (e.key === "Enter" && el.id === "edRepTxt") { e.preventDefault(); A.edRepAi(); }
   else if (e.key === "Enter" && el.id === "edNewList") { e.preventDefault(); A.edListAdd(); }
   else if (e.key === "Enter" && (el.id === "foCustom" || el.id === "nwGuessN")) {
     e.preventDefault();
@@ -2356,6 +2621,7 @@ C.bg = (el) => {
   put({ ...s, [k]: v }); setBody(bodyGoalsBody()); render();
 };
 
+startDecorating();
 sync().then(loadCfg).then(() => {
   const p = new URLSearchParams(location.search);
   if (p.get("open")) openFromLink(p.get("open"), p.get("alarm"));
