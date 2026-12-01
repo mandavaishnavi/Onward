@@ -386,7 +386,9 @@ button.stat span{color:var(--accent);font-weight:600}
 .fpsec{font-size:12.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:12px 2px 2px}
 .fprow{display:flex;align-items:center;gap:12px;width:100%;min-height:58px;padding:9px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card);text-align:left}
 .fprow[aria-pressed="true"]{border-color:var(--accent);background:var(--soft)}
-.fprow .tick{width:22px;text-align:center;font-weight:800;color:var(--accent);flex:none}
+.fpk{width:26px;height:26px;border-radius:50%;border:2px solid var(--line);flex:none;display:grid;place-items:center;background:var(--card)}
+.fprow[aria-pressed="true"] .fpk{background:var(--accent);border-color:var(--accent)}
+.fpk svg{width:16px;height:16px;fill:none;stroke:var(--accent-ink,#fff);stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
 
 /* body tab */
 .bd{padding:14px;margin-bottom:12px}
@@ -689,3 +691,9 @@ details.st .ln:first-of-type{margin-top:4px}
 .tick.tally[aria-pressed="true"]::after{transform:translate(-50%,-62%) rotate(-45deg) scale(0)}
 .tick.tally b{color:var(--ik,#fff);z-index:2;font-size:12px}
 .tick.tally:not([aria-pressed="true"]) b{color:var(--hc,var(--accent))}
+.row.dragging{position:relative;z-index:5;background:var(--card);box-shadow:var(--shadow);border-radius:12px}
+.row .grip{margin-right:-4px}
+.tlearly{display:block;margin:0 auto 8px}
+
+.btn.danger{background:#C0392B;color:#fff;width:100%}
+.row.task,.hrow{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
