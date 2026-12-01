@@ -703,7 +703,7 @@ function vToday() {
     if (i.kind === "event") for (const oc of occurrences(i, o, start, end)) cur.push({ it: i, occ: oc });
     else if (i.at >= start && i.at < end) cur.push({ it: i, occ: i.at });
   }
-  cur.sort((a, b) => b.it.allDay - a.it.allDay || (a.it.tord ?? 1e9) - (b.it.tord ?? 1e9) || a.occ - b.occ);
+  cur.sort((a, b) => (a.it.tord ?? 1e9) - (b.it.tord ?? 1e9) || b.it.allDay - a.it.allDay || a.occ - b.occ);
   const hs = habits(), hd = hs.filter((h) => habitDone(h, t)).length;
   const done = logs().filter((l) => dayKey(l.at, o) === t).sort((a, b) => b.at - a.at);
   const q = quest();
@@ -965,11 +965,12 @@ function vHabits() {
   }
   h += '<button class="btn soft pick" data-a="habitNew">+ New habit</button>';
   if (all.length) h += hCal();
-  const ne = all_("entry").length;
-  h += '<div class="sec">Tap counter<button data-a="entries">Saved entries' + (ne ? " (" + ne + ")" : "") + '</button></div><div class="card tap"><input class="in" id="tapLabel" placeholder="What are you counting?" value="' + esc(s.tap.label || "") + '" aria-label="Counter label">' +
-    (all.length ? '<div class="f" style="margin:0 0 10px"><label for="tapHab">Also add each tap to a habit</label><select class="in" id="tapHab" data-c="tapHab"><option value="">No habit</option>' + all.map((x) => '<option value="' + x.id + '"' + (s.tap.habit === x.id ? " selected" : "") + ">" + esc(x.name) + "</option>").join("") + "</select></div>" : "") +
-    '<button class="tapzone" data-a="tap" data-v="1" aria-label="Add one"><div class="num" id="tapNum">' + v + "</div>" + marks(v) + '<div class="hint">Tap anywhere here to add one</div></button>' +
-    '<div class="r2"><button class="btn ghost" data-a="tap" data-v="-1" aria-label="Subtract one">−1</button><button class="btn" data-a="tapSave">Save</button>' + (v ? '<button class="btn ghost" data-a="tap" data-v="0">Reset</button>' : "") + "</div></div>";
+  const ne = all_("entry").length, hb = s.tap.habit && db.recs[s.tap.habit] && !db.recs[s.tap.habit].del ? s.tap.habit : "";
+  h += '<div class="sec">Tap counter<button data-a="entries">Saved entries' + (ne ? " (" + ne + ")" : "") + '</button></div><div class="card tap">' +
+    (all.length ? '<select class="in" id="tapHab" data-c="tapHab" aria-label="What are you counting?"><option value="">Name it myself</option>' + all.map((x) => '<option value="' + x.id + '"' + (hb === x.id ? " selected" : "") + ">Habit: " + esc(x.name) + "</option>").join("") + "</select>" : "") +
+    (hb ? "" : '<input class="in" id="tapLabel" placeholder="What are you counting?" value="' + esc(s.tap.label || "") + '" aria-label="Counter label">') +
+    '<button class="tapzone" data-a="tap" data-v="1" aria-label="Add one"><div class="num" id="tapNum">' + (hb ? (db.recs[hb].done || {})[t] || 0 : v) + "</div>" + marks(hb ? (db.recs[hb].done || {})[t] || 0 : v) + '<div class="hint">Tap anywhere here to add one</div></button>' +
+    '<div class="r2"><button class="btn ghost" data-a="tap" data-v="-1" aria-label="Subtract one">−1</button>' + (hb ? "" : '<button class="btn" data-a="tapSave">Save</button>' + (v ? '<button class="btn ghost" data-a="tap" data-v="0">Reset</button>' : "")) + "</div></div>";
   return h;
 }
 // Day detail for the habit calendar: which habits were done that day, and a way to fix it.
@@ -1296,6 +1297,7 @@ function render() {
   main.scrollTop = y;
   for (const id in drafts) { const el = document.getElementById(id); if (el && main.contains(el)) { el.value = drafts[id]; if (el.dataset.pk) pkLabel(el); } }
   if ($("#qa") && $("#qa").value) $("#qap").textContent = quickPreview($("#qa").value);
+  paintSel();
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) {} } }
 }
 const done = () => { checkQuests(); render(); };
@@ -1346,6 +1348,7 @@ function setTab(tab, dir) {
 
 let onSheetClose = null, enterT = 0;
 function openSheet(title, body, onClose, btn) {
+  $("#sheet").classList.remove("live");
   $("#sheet").innerHTML = '<div class="sh" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="shh"><h2>' + esc(title) +
     '</h2><button class="btn sm" data-a="closeSheet">' + (btn || "Done") + '</button></div><div class="shb">' + body + "</div></div>";
   $("#sheet").hidden = false; onSheetClose = onClose || null;
@@ -1742,13 +1745,13 @@ async function loadCfg() { if (!key) { cfg = null; return; } try { cfg = await a
 function settingsBody() {
   const s = set(), perm = "Notification" in window ? Notification.permission : "unsupported";
   const c = cfg || {};
-  return '<details class="card grp"><summary>Look and sound</summary><span class="lab">Theme</span><select class="in" data-s="theme">' + opts([["auto", "Match my device"], ["light", "Light"], ["cream", "Cream"], ["beige", "Beige"], ["dark", "Dark"]], s.theme) + "</select>" +
+  return '<details class="card grp"><summary>Look and sound</summary><p class="hint" style="margin:0 0 6px">Theme and background are saved separately for this ' + (onLaptop() ? "laptop" : "phone") + '.</p><span class="lab">Theme</span><select class="in" data-s="theme">' + opts([["auto", "Match my device"], ["light", "Light"], ["cream", "Cream"], ["beige", "Beige"], ["dark", "Dark"]], lookVal(s, "theme")) + "</select>" +
     '<span class="lab" style="margin-top:12px">Accent colour</span><div class="accents">' + ACCENTS.map((a) => { const open = topLevel() >= a[2], on = (s.accent || "teal") === a[0];
       return '<button class="acc" data-a="accent" data-v="' + a[0] + '"' + (open ? "" : " disabled") + ' aria-pressed="' + on + '" aria-label="' + a[1] + (open ? "" : ", unlocks at level " + a[2]) + '"><i style="background:' + a[3] + '"></i><span>' + a[1] + "</span><em>" + (open ? (on ? "In use" : "Unlocked") : "🔒 Level " + a[2]) + "</em></button>"; }).join("") + "</div>" +
     '<p class="hint" style="margin-top:6px">You are level ' + game().L + ". New colours unlock as you level up.</p>" +
     '<span class="lab" style="margin-top:12px">Sounds</span><select class="in" data-s="sound">' + opts([["1", "On"], ["", "Off"]], s.sound ? "1" : "") + "</select>" +
     '<span class="lab" style="margin-top:12px">Vibration</span><select class="in" data-s="haptic">' + opts([["1", "On"], ["", "Off"]], s.haptic !== false ? "1" : "") + "</select>" +
-    '<span class="lab" style="margin-top:12px">Background glow</span><select class="in" data-s="bg">' + opts([["", "Calm (default)"], ["aurora", "Aurora"], ["sunset", "Sunset"], ["forest", "Forest"], ["ocean", "Deep sea"], ["sand", "Sand"]], s.bg || "") + "</select></details>" +
+    '<span class="lab" style="margin-top:12px">Background glow</span><select class="in" data-s="bg">' + opts([["", "Calm (default)"], ["aurora", "Aurora"], ["sunset", "Sunset"], ["forest", "Forest"], ["ocean", "Deep sea"], ["sand", "Sand"]], lookVal(s, "bg") || "") + "</select></details>" +
     '<details class="card grp"' + (key ? "" : " open") + "><summary>Sync between devices " + (key ? (dot === "err" ? "· key rejected" : "· connected") : "· off") + "</summary>" +
     '<p class="hint">Type the same key (your APP_KEY secret from Cloudflare) on your phone and laptop. Reminders need this to be on.</p>' +
     '<div class="r2" style="margin-top:8px"><input class="in" id="sKey" type="password" autocomplete="off" placeholder="Sync key" value="' + esc(key) + '"><button class="btn" style="flex:none" data-a="sKey">Save</button></div>' + (key ? '<div class="r2" style="margin-top:8px"><button class="btn ghost sm" data-a="syncNow">Sync now</button><button class="btn ghost sm" data-a="syncOff">Disconnect</button></div>' : "") + '<div class="msg" id="mKey"></div></details>' +
@@ -2185,6 +2188,15 @@ const A = {
   },
   habitMinus(el) { tickHabit(el.dataset.id, -1); done(); },
   habitOpen(el) { if (ui.selecting) return A.hSelect(el); if (ui.tab === "habits") return editHabit(el.dataset.id); ui.hcal = el.dataset.id; ui.hmonth = today().slice(0, 7); setTab("habits", "fwd"); },
+  msCancel() { ui.msel = null; paintSel(); },
+  msDel() {
+    const prev = Object.keys(ui.msel || {}).map((id) => db.recs[id]).filter(Boolean);
+    ui.msel = null; paintSel();
+    if (!prev.length) return;
+    for (const r of prev) del(r.id);
+    toast("Deleted " + prev.length + (prev.length === 1 ? " item." : " items."), () => { for (const r of prev) put({ ...r, del: 0 }); });
+    done();
+  },
   lpEdit(el) { closeSheet(true); el.dataset.h === "1" ? editHabit(el.dataset.id) : editItem(el.dataset.id); },
   lpDel(el) {
     const id = el.dataset.id, prev = db.recs[id]; closeSheet(true);
@@ -2251,8 +2263,8 @@ const A = {
   tap(el) {
     const s = set(), v = +el.dataset.v, lab = $("#tapLabel") ? $("#tapLabel").value : s.tap.label;
     const hb = s.tap.habit && db.recs[s.tap.habit] && !db.recs[s.tap.habit].del ? s.tap.habit : "";
-    put({ ...s, tap: { label: lab, habit: hb, value: v === 0 ? 0 : Math.max(0, (s.tap.value || 0) + v) } });
-    if (hb && v !== 0) tickHabit(hb, v, el);
+    if (hb) { if (v !== 0) tickHabit(hb, v, el); }
+    else put({ ...s, tap: { label: lab, habit: "", value: v === 0 ? 0 : Math.max(0, (s.tap.value || 0) + v) } });
     if (v === 1) { beep([700], 0.05); if (navigator.vibrate) navigator.vibrate(10); }
     render();
   },
@@ -2617,7 +2629,7 @@ document.addEventListener("change", (e) => {
   if (el.dataset.c && C[el.dataset.c]) return C[el.dataset.c](el);
   if (el.dataset.s) {
     const k = el.dataset.s, v = k === "defOff" || k === "chime" ? +el.value : k === "sound" || k === "haptic" ? !!el.value : el.value;
-    put({ ...set(), [k]: v }); if (k === "theme") applyTheme();
+    put({ ...set(), [k === "theme" || k === "bg" ? lookKey(k) : k]: v }); if (k === "theme" || k === "bg") applyTheme();
   }
   if (el.id === "tapLabel") { const s = set(); put({ ...s, tap: { ...s.tap, label: el.value } }); }
   if (el.id === "sFile" && el.files[0]) el.files[0].text().then((t) => {
@@ -2747,14 +2759,12 @@ document.addEventListener("contextmenu", (e) => { if (tld || (e.target.closest &
 let lp = null, lpFired = false;
 document.addEventListener("pointerdown", (e) => {
   const row = e.target.closest && e.target.closest(".row.task, .hrow:not(.dh)");
-  if (!row || row.classList.contains("done") || e.target.closest(".grip, .tick, .minus, .chk, .tlb") || ui.selecting || !$("#sheet").hidden || tld) return;
+  if (!row || row.classList.contains("done") || e.target.closest(".grip, .tick, .minus, .chk, .tlb") || ui.selecting || ui.msel || !$("#sheet").hidden || tld) return;
   const x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
   clearTimeout(lp && lp.t);
   lp = { x0, y0, pid, t: setTimeout(() => {
     lp = null; lpFired = true; buzz(15);
-    const hab = row.classList.contains("hrow"), r = db.recs[row.dataset.id];
-    if (!r) return;
-    openSheet(hab ? r.name : r.title, '<div class="f"><button class="btn" data-a="lpEdit" data-id="' + r.id + '" data-h="' + (hab ? 1 : 0) + '">Edit</button></div><div class="f"><button class="btn danger" data-a="lpDel" data-id="' + r.id + '" data-h="' + (hab ? 1 : 0) + '">Delete</button></div>', null, "Close");
+    ui.msel = { [row.dataset.id]: 1 }; paintSel();
   }, 550) };
 });
 const lpCancel = (e) => { if (lp && (!e || e.pointerId === lp.pid)) { clearTimeout(lp.t); lp = null; } };
@@ -2813,7 +2823,7 @@ function postpone(id) {
 let rsw = null;
 $("#main").addEventListener("touchstart", (e) => {
   const row = e.target.closest(".row.task, .hrow:not(.dh)");
-  rsw = row && !ui.selecting && !e.target.closest(".grip") && e.touches.length === 1 && $("#sheet").hidden ? { row, x: e.touches[0].clientX, y: e.touches[0].clientY, on: false, dx: 0 } : null;
+  rsw = row && !ui.selecting && !ui.msel && !e.target.closest(".grip") && e.touches.length === 1 && $("#sheet").hidden ? { row, x: e.touches[0].clientX, y: e.touches[0].clientY, on: false, dx: 0 } : null;
 }, { passive: true });
 $("#main").addEventListener("touchmove", (e) => {
   if (!rsw) return;
@@ -2864,10 +2874,14 @@ document.addEventListener("click", showTip);
 
 // ================= boot =================
 const topLevel = () => Math.max(game().L, set().maxL || 1); // the highest level ever reached, so a reset does not lock colours again
+const onLaptop = () => matchMedia("(hover: hover) and (pointer: fine)").matches;
+// The theme and background are kept separately for a laptop and a phone, so each can look different.
+const lookKey = (k) => (onLaptop() ? k + "L" : k);
+const lookVal = (s, k) => (s[lookKey(k)] !== undefined ? s[lookKey(k)] : s[k]);
 function applyTheme() {
-  const s = set(), t = s.theme, root = document.documentElement;
+  const s = set(), t = lookVal(s, "theme"), bgv = lookVal(s, "bg"), root = document.documentElement;
   if (t === "auto") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", t);
-  if (s.bg) root.setAttribute("data-bg", s.bg); else root.removeAttribute("data-bg");
+  if (bgv) root.setAttribute("data-bg", bgv); else root.removeAttribute("data-bg");
   const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches), a = ACCENTS.find((x) => x[0] === s.accent);
   if (!a || a[0] === "teal") for (const v of ["--accent", "--accent-ink", "--soft"]) root.style.removeProperty(v);
   else { root.style.setProperty("--accent", dark ? a[4] : a[3]); root.style.setProperty("--accent-ink", dark ? "#0E1418" : "#FFFFFF"); root.style.setProperty("--soft", dark ? a[6] : a[5]); }
@@ -2990,3 +3004,31 @@ sync().then(loadCfg).then(() => {
   }
   if (location.search) history.replaceState(null, "", "/");
 });
+
+// While "Look and sound" is open, the sheet drops to a short panel and the backdrop clears, so the changes show live behind it.
+document.addEventListener("toggle", (e) => {
+  const d = e.target, sh = $("#sheet");
+  if (!sh || sh.hidden || !d.matches || !d.matches("details.grp") || !sh.contains(d)) return;
+  const sm = d.querySelector("summary");
+  if (sm && sm.textContent.trim() === "Look and sound") sh.classList.toggle("live", d.open);
+}, true);
+
+// ---------- hold a row to select several, then delete them together ----------
+function paintSel() {
+  for (const r of $$(".picked")) r.classList.remove("picked");
+  let bar = $("#selbar");
+  const ids = ui.msel ? Object.keys(ui.msel) : [];
+  if (!ui.msel) { if (bar) bar.remove(); return; }
+  for (const id of ids) for (const r of $$('.row.task[data-id="' + id + '"], .hrow:not(.dh)[data-id="' + id + '"]')) r.classList.add("picked");
+  if (!bar) { bar = document.createElement("div"); bar.id = "selbar"; document.body.appendChild(bar); }
+  bar.innerHTML = '<span>' + ids.length + ' selected</span><button class="btn ghost sm" data-a="msCancel">Cancel</button><button class="btn danger sm" data-a="msDel"' + (ids.length ? "" : " disabled") + ">Delete</button>";
+}
+document.addEventListener("click", (e) => {
+  if (!ui.msel || Date.now() - tlEnd < 350) return;
+  const row = e.target.closest && e.target.closest(".row.task, .hrow:not(.dh)");
+  if (!row || e.target.closest("#selbar")) return;
+  e.preventDefault(); e.stopPropagation();
+  const id = row.dataset.id;
+  if (ui.msel[id]) delete ui.msel[id]; else ui.msel[id] = 1;
+  paintSel();
+}, true);
