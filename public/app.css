@@ -703,3 +703,4 @@ details.st .ln:first-of-type{margin-top:4px}
 .row.picked,.hrow.picked{background:var(--soft);outline:2px solid var(--accent);outline-offset:-2px;border-radius:12px}
 #selbar{position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:15;display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
 #selbar span{flex:1;font-weight:700}
+details.grp select.in,details.grp .in{box-sizing:border-box;max-width:100%}
