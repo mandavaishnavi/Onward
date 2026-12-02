@@ -231,6 +231,14 @@ function calStats(list) {
   return { cur, best, days: days.length, total: checks };
 }
 const habitStats = (h) => calStats([h]);
+const toMin = (v) => { const m = /^(\d{1,2}):(\d{2})$/.exec(v || ""); return m ? +m[1] * 60 + +m[2] : null; };
+const minTo = (n) => { n = ((n % 1440) + 1440) % 1440; return pad(Math.floor(n / 60)) + ":" + pad(n % 60); };
+// A habit's optional time slot: a start, plus an end (or the end worked out from its duration).
+function habitSlot(h) {
+  const a = toMin(h.start); if (a == null) return "";
+  const e = toMin(h.end) != null ? h.end : h.dur ? minTo(a + h.dur) : "";
+  return fmtT(h.start) + (e ? " – " + fmtT(e) : "");
+}
 const habitDone = (h, k) => ((h.done || {})[k] || 0) >= (h.freq || 1);
 const startToday = () => keyTs(today(), O());
 
@@ -628,7 +636,7 @@ const habitRow = (h, m = {}) => {
     : m.grip ? '<span class="grip" aria-label="Drag to reorder ' + esc(h.name) + '" role="button" tabindex="0" data-id="' + h.id + '">' + GRIP + "</span>" : "";
   return '<div class="hrow" data-id="' + h.id + '">' + lead + '<span class="tico" style="--hc:' + esc(col) + '" data-a="habitOpen" data-id="' + h.id + '" role="button" tabindex="-1">' + (h.icon ? iconHtml(h.icon, 1) : "") + "</span>" +
     '<div class="rt" data-a="habitOpen" data-id="' + h.id + '" role="button" tabindex="0"><div class="ti">' + esc(h.name) + '</div><div class="me">' +
-    (st.cur ? "🔥 " + st.cur + " day" + (st.cur > 1 ? "s" : "") : "Start today") + (times.length ? " · " + esc(times.join(", ")) : "") + (h.dur ? " · ⏱ " + dur(h.dur) : "") +
+    (st.cur ? "🔥 " + st.cur + " day" + (st.cur > 1 ? "s" : "") : "Start today") + (habitSlot(h) ? " · 🕒 " + esc(habitSlot(h)) : "") + (times.length && !habitSlot(h) ? " · " + esc(times.join(", ")) : "") + (h.dur ? " · ⏱ " + dur(h.dur) : "") +
     (h.tag && !m.noTag ? ' · <span class="tag">#' + esc(h.tag) + "</span>" : "") + "</div></div>" +
     (n > 0 && (freq > 1 || h.tally) ? '<button class="minus" data-a="habitMinus" data-id="' + h.id + '" aria-label="Undo one">−</button>' : "") +
     (m.selecting ? "" : '<button class="tick' + (h.tally ? " tally" : "") + '" style="--hc:' + esc(col) + ";--ik:" + inkOn(col) + '" data-a="habit" data-id="' + h.id + '" aria-pressed="' + full + '" aria-label="' + (h.tally ? "Add one to " : full ? "Undo " : "Check off ") + esc(h.name) + '">' + (h.tally ? "<b>" + (n || "+") + "</b>" : freq > 1 && !full ? "<b>" + n + "/" + freq + "</b>" : "") + "</button>") + "</div>";
@@ -652,6 +660,10 @@ function timeline(list, k, force) {
     const d = loc(x.occ, o), m = d.getUTCHours() * 60 + d.getUTCMinutes(), len = Math.max(52, Math.min(x.it.kind === "event" ? x.it.dur || 60 : x.it.est || 30, 1440 - m));
     ev.push({ x, m, len });
   }
+  for (const hb of habits()) { // habits with a time slot sit on the timeline too, every day from the day they began
+    const m0 = toMin(hb.start);
+    if (m0 != null && k >= dayKey(hb.created || 0, o)) ev.push({ hb, m: m0, len: Math.max(52, Math.min(hb.dur || 30, 1440 - m0)) });
+  }
   if (!ev.length && !force) return "";
   ev.sort((a, b) => a.m - b.m);
   const ends = [];
@@ -662,6 +674,13 @@ function timeline(list, k, force) {
   let h = (force ? '<span id="tlTop" data-first="' + (ev.length ? Math.min(...ev.map((e) => e.m)) : 480) + '"></span>' : "") + '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
   for (let m = lo; m <= hi; m += 60) h += '<span class="tlh" style="top:' + Math.round((m - lo) * PX) + 'px">' + ((m / 60) % 12 || 12) + (m / 60 < 12 || m / 60 === 24 ? " AM" : " PM") + "</span>";
   for (const e of ev) {
+    if (e.hb) {
+      const hb = e.hb, col = calColor(hb.color), fin = ((hb.done || {})[k] || 0) >= (hb.freq || 1);
+      h += '<div class="tlb habit' + (fin ? " done" : "") + '" data-a="habitEdit" data-id="' + hb.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 2) + "px;height:" + Math.max(56, Math.round(e.len * PX) - 4) + "px;left:calc(" + (100 * e.lane) / lanes + "% + 3px);width:calc(" + 100 / lanes + "% - 8px);--c:" + esc(col) + '">' +
+        (hb.icon ? '<span class="tlk ev">' + iconHtml(hb.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(hb.name) + "</b><span>" + esc(habitSlot(hb) || fmtT(hb.start)) + " · habit</span></div>" +
+        (k === today() ? '<button class="tick sm" style="--hc:' + esc(col) + ";--ik:" + inkOn(col) + '" data-a="habit" data-id="' + hb.id + '" aria-pressed="' + fin + '" aria-label="' + (fin ? "Undo " : "Check off ") + esc(hb.name) + '"></button>' : "") + '<i class="tlr" data-id="' + hb.id + '" aria-hidden="true"></i></div>';
+      continue;
+    }
     const it = e.x.it, col = taskCol(it), t = fmtTime(e.x.occ, o);
     h += '<div class="tlb' + (it.done ? " done" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 2) + "px;height:" + Math.max(56, Math.round(e.len * PX) - 4) + "px;left:calc(" + (100 * e.lane) / lanes + "% + 3px);width:calc(" + 100 / lanes + "% - 8px);--c:" + esc(col) + '">' + (it.icon ? '<span class="tlk ev">' + iconHtml(it.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(it.title) + "</b><span>" + t + (real(it) ? " · " + dur(real(it)) : "") + "</span></div>" + (it.kind === "task" ? taskTick(it, "tick sm") : "") + '<i class="tlr" data-id="' + it.id + '" aria-hidden="true"></i></div>';
   }
@@ -1673,6 +1692,8 @@ function hdBody() {
     '<div class="f"><label>Counting</label><div class="chips">' + chipBtn("hdTally", "0", "Daily check-off", !hd.tally) + chipBtn("hdTally", "1", "Tally counter", !!hd.tally) + '</div><p class="hint" style="margin-top:6px">' + (hd.tally ? "Every tap adds one, with no daily limit. Your calendar shades each day against your highest day so far." : "Check it off once, or the number of times you set above.") + "</p></div>" +
     '<div class="f"><label>Takes about</label><select class="in" data-f="dur" data-c="hdDur" aria-label="How long it takes">' + opts([[0, "Not set"]].concat([...new Set([5, 10, 15, 20, 30, 45, 60, 90, 120, ...(hd.dur ? [+hd.dur] : [])])].sort((a, b) => a - b).map((n) => [n, dur(n)]), [["c", "Custom…"]]), hd._durC ? "c" : +hd.dur || 0) + "</select>" +
     (hd._durC ? '<input class="in" style="margin-top:8px" type="number" min="1" max="1440" inputmode="numeric" data-f="durN" id="hdDurN" placeholder="Minutes" value="' + (hd.dur || "") + '" aria-label="Your own duration in minutes">' : "") + "</div>" +
+    '<div class="f"><label>Time slot (optional)</label><div class="r2"><div><span class="hint">Starts</span>' + pickField("time", 'data-f="start"', hd.start || "", "Start time", { clear: true, clearLabel: "No start" }) + '</div><div><span class="hint">Ends</span>' + pickField("time", 'data-f="end"', hd.end || "", "End time", { clear: true, clearLabel: "No end" }) + "</div></div>" +
+      '<p class="hint" style="margin-top:6px">' + (hd.start && hd.end ? "Length: " + dur(((toMin(hd.end) - toMin(hd.start) + 1440) % 1440) || 1440) + "." : hd.start && hd.dur ? "Ends at " + fmtT(minTo(toMin(hd.start) + hd.dur)) + " from the duration above." : "Set a start, then either an end time or the duration above.") + "</p></div>" +
     '<div class="f"><label>Colour</label>' + swatches("hdColor", hd.color) + "</div>" +
     '<div class="f"><label>Reminders</label>' + hd.rems.map((t, i) => '<div class="r2" style="margin-bottom:8px;align-items:center">' + pickField("time", 'data-f="rem" data-i="' + i + '"', t, "Reminder " + (i + 1)) +
       '<button class="x" data-a="hdRemDel" data-i="' + i + '" aria-label="Remove reminder ' + (i + 1) + '">×</button></div>').join("") +
@@ -1697,6 +1718,9 @@ function saveHabit() {
   if (!h.name) return;
   if (h.isNew && !h.icon && !h._iconSet) h.icon = suggestIcons(h.name)[0] || "";
   h.rems = h.rems.filter(Boolean).sort().slice(0, h.freq || 1);
+  if (toMin(h.start) == null) { delete h.start; delete h.end; }
+  else if (toMin(h.end) == null) delete h.end;
+  else h.dur = ((toMin(h.end) - toMin(h.start) + 1440) % 1440) || 1440;
   h.dur = +h.dur || 0; if (!h.dur) delete h.dur;
   if (!h.tally) delete h.tally;
   delete h.isNew; delete h._durC; delete h._em; delete h._iconSet; delete h._ai;
@@ -2715,6 +2739,11 @@ const TLPX = 1.15, snap15 = (m) => Math.max(0, Math.min(1425, Math.round(m / 15)
 function tlMinutes(rail, y) { const r = rail.getBoundingClientRect(); return snap15(+rail.dataset.lo + (y - r.top) / TLPX); }
 function tlSetTime(id, k, min) {
   const it = db.recs[id], o = O();
+  if (it && it.type === "habit") {
+    const prev = { ...it }, len = it.dur || 0;
+    put({ ...it, start: minTo(min), ...(it.end && len ? { end: minTo(min + len) } : {}) });
+    return toast("Set for " + fmtT(minTo(min)), () => put(prev));
+  }
   if (!it || it.type !== "item") return;
   const base = it.at != null && it.rep ? dayKey(it.at, o) : it.at != null && !it.allDay ? dayKey(it.at, o) : it.at != null ? dayKey(it.at, o) : k, prev = { ...it };
   put({ ...it, at: keyTs(base, o, Math.floor(min / 60), min % 60), allDay: false });
@@ -2722,6 +2751,11 @@ function tlSetTime(id, k, min) {
 }
 function tlSetLen(id, len) {
   const it = db.recs[id];
+  if (it && it.type === "habit") {
+    const prev = { ...it };
+    put({ ...it, dur: len, ...(toMin(it.start) != null && it.end ? { end: minTo(toMin(it.start) + len) } : {}) });
+    return toast("Length set to " + dur(len), () => put(prev));
+  }
   if (!it || it.type !== "item") return;
   const prev = { ...it };
   put(it.kind === "event" ? { ...it, dur: len } : { ...it, est: len });
