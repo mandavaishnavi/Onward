@@ -666,9 +666,12 @@ function timeline(list, k, force) {
   }
   if (!ev.length && !force) return "";
   ev.sort((a, b) => a.m - b.m);
-  const ends = [];
-  for (const e of ev) { let l = ends.findIndex((t) => t <= e.m); if (l < 0) l = ends.length; ends[l] = e.m + e.len; e.lane = l; }
-  const lanes = ends.length, nd = loc(Date.now(), o), nowM = k === today() ? nd.getUTCHours() * 60 + nd.getUTCMinutes() : -1;
+  // Only blocks that actually overlap share columns; the rest keep the full width.
+  for (let i = 0, ends = [], from = 0, maxEnd = -1; i <= ev.length; i++) {
+    if (i === ev.length || ev[i].m >= maxEnd) { for (let j = from; j < i; j++) ev[j].lanes = ends.length; from = i; ends = []; maxEnd = -1; if (i === ev.length) break; }
+    const e = ev[i]; let l = ends.findIndex((t) => t <= e.m); if (l < 0) l = ends.length; ends[l] = e.m + e.len; e.lane = l; maxEnd = Math.max(maxEnd, e.m + e.len);
+  }
+  const nd = loc(Date.now(), o), nowM = k === today() ? nd.getUTCHours() * 60 + nd.getUTCMinutes() : -1;
   let lo = Math.floor(Math.min(...ev.map((e) => e.m)) / 60) * 60, hi = Math.max(lo + 120, Math.ceil(Math.max(...ev.map((e) => e.m + e.len)) / 60) * 60);
   if (force) { lo = 0; hi = Math.max(ev.length ? hi : 1440, 1440); }
   let h = (force ? '<span id="tlTop" data-first="' + (ev.length ? Math.min(...ev.map((e) => e.m)) : 480) + '"></span>' : "") + '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
@@ -676,13 +679,13 @@ function timeline(list, k, force) {
   for (const e of ev) {
     if (e.hb) {
       const hb = e.hb, col = calColor(hb.color), fin = ((hb.done || {})[k] || 0) >= (hb.freq || 1);
-      h += '<div class="tlb habit' + (fin ? " done" : "") + '" data-a="habitEdit" data-id="' + hb.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 2) + "px;height:" + Math.max(56, Math.round(e.len * PX) - 4) + "px;left:calc(" + (100 * e.lane) / lanes + "% + 3px);width:calc(" + 100 / lanes + "% - 8px);--c:" + esc(col) + '">' +
+      h += '<div class="tlb habit' + (fin ? " done" : "") + '" data-a="habitEdit" data-id="' + hb.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 2) + "px;height:" + Math.max(56, Math.round(e.len * PX) - 4) + "px;left:calc(" + (100 * e.lane) / e.lanes + "% + 3px);width:calc(" + 100 / e.lanes + "% - 8px);--c:" + esc(col) + '">' +
         (hb.icon ? '<span class="tlk ev">' + iconHtml(hb.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(hb.name) + "</b><span>" + esc(habitSlot(hb) || fmtT(hb.start)) + " · habit</span></div>" +
         (k === today() ? '<button class="tick sm" style="--hc:' + esc(col) + ";--ik:" + inkOn(col) + '" data-a="habit" data-id="' + hb.id + '" aria-pressed="' + fin + '" aria-label="' + (fin ? "Undo " : "Check off ") + esc(hb.name) + '"></button>' : "") + '<i class="tlr" data-id="' + hb.id + '" aria-hidden="true"></i></div>';
       continue;
     }
     const it = e.x.it, col = taskCol(it), t = fmtTime(e.x.occ, o);
-    h += '<div class="tlb' + (it.done ? " done" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 2) + "px;height:" + Math.max(56, Math.round(e.len * PX) - 4) + "px;left:calc(" + (100 * e.lane) / lanes + "% + 3px);width:calc(" + 100 / lanes + "% - 8px);--c:" + esc(col) + '">' + (it.icon ? '<span class="tlk ev">' + iconHtml(it.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(it.title) + "</b><span>" + t + (real(it) ? " · " + dur(real(it)) : "") + "</span></div>" + (it.kind === "task" ? taskTick(it, "tick sm") : "") + '<i class="tlr" data-id="' + it.id + '" aria-hidden="true"></i></div>';
+    h += '<div class="tlb' + (it.done ? " done" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 2) + "px;height:" + Math.max(56, Math.round(e.len * PX) - 4) + "px;left:calc(" + (100 * e.lane) / e.lanes + "% + 3px);width:calc(" + 100 / e.lanes + "% - 8px);--c:" + esc(col) + '">' + (it.icon ? '<span class="tlk ev">' + iconHtml(it.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(it.title) + "</b><span>" + t + (real(it) ? " · " + dur(real(it)) : "") + "</span></div>" + (it.kind === "task" ? taskTick(it, "tick sm") : "") + '<i class="tlr" data-id="' + it.id + '" aria-hidden="true"></i></div>';
   }
   if (nowM >= lo && nowM <= hi) h += '<div class="tlnow" style="top:' + Math.round((nowM - lo) * PX) + 'px"></div>';
   return h + "</div>";
@@ -1610,7 +1613,7 @@ function edBody() {
     (!ev && (it.left || it.spent) ? '<div class="f"><label>Where I left off</label><input class="in" data-f="left" value="' + esc(it.left || "") + '" aria-label="Where I left off">' + "</div>" : "") +
     (!ev && !ed.isNew ? '<div class="f"><label>Add time I focused</label><div class="chips">' + [15, 30, 60].map((n) => '<button class="chip" data-a="edTime" data-v="' + n + '">+' + n + " min</button>").join("") + '</div><div class="r2 bin"><input class="in" id="edTimeN" inputmode="numeric" placeholder="Other, in minutes" aria-label="Minutes focused"><button class="btn sm" data-a="edTime" data-v="c">Add</button></div><p class="hint" style="margin-top:6px">For work you did without the timer, including after the task is ticked off. It counts toward your focus minutes, XP and guess vs. tracked.' + (it.spent ? " Tracked so far: " + dur(it.spent / 60) + "." : "") + "</p></div>" : "") +
     '<div class="f"><label>Notes</label><textarea class="in" data-f="notes" aria-label="Notes">' + esc(it.notes || "") + "</textarea></div>" +
-    '<div class="f r2"><button class="btn" data-a="closeSheet">Save</button>' + (ed.isNew ? '<button class="btn ghost" data-a="cancelSheet">Cancel</button>' : '<button class="btn danger" data-a="delItem">Delete</button>') + "</div>" +
+    '<div class="f r2"><button class="btn" data-a="closeSheet">Save</button>' + (ed.isNew ? '<button class="btn ghost" data-a="cancelSheet">Cancel</button>' : '<button class="btn danger" data-a="delItem">Delete</button>') + "</div>" + (ed.isNew ? "" : '<div class="f"><button class="btn ghost sm" data-a="edDup">Duplicate</button></div>') +
     (ed.isNew ? "" : '<div class="links"><button class="link" data-a="cancelSheet">Discard my changes</button></div>');
 }
 function readForm() {
@@ -1701,7 +1704,7 @@ function hdBody() {
     '<p class="hint" style="margin:6px 0 8px">' + (freq === 1 ? "One reminder a day." : "Up to " + freq + " reminders, one for each time.") + " A reminder is skipped once you are already that far along for the day.</p>" +
     (hd.rems.length ? chRow("hdCh", hd.remCh) + warn(hd.remCh || []) : "") + "</div>" +
     '<div class="f r2"><button class="btn" data-a="closeSheet">Save</button>' + (hd.isNew ? '<button class="btn ghost" data-a="cancelSheet">Cancel</button>' : '<button class="btn danger" data-a="hdDel">Delete</button>') + "</div>" +
-    (hd.isNew ? "" : '<div class="f r2"><button class="btn ghost sm" data-a="hdClear">Clear today</button><button class="btn ghost sm" data-a="hdMove" data-v="-1">Move up</button><button class="btn ghost sm" data-a="hdMove" data-v="1">Move down</button></div>');
+    (hd.isNew ? "" : '<div class="f r2"><button class="btn ghost sm" data-a="hdDup">Duplicate</button><button class="btn ghost sm" data-a="hdClear">Clear today</button><button class="btn ghost sm" data-a="hdMove" data-v="-1">Move up</button><button class="btn ghost sm" data-a="hdMove" data-v="1">Move down</button></div>');
 }
 function readHd() {
   if (!hd) return;
@@ -2245,6 +2248,26 @@ const A = {
     toast("Deleted " + prev.length + (prev.length === 1 ? " item." : " items."), () => { for (const r of prev) put({ ...r, del: 0 }); });
     done();
   },
+  tlDup(el) {
+    const src = db.recs[el.dataset.id]; if (!src) return;
+    const c = { ...JSON.parse(JSON.stringify(src)), id: uid(), created: Date.now() };
+    if (src.type === "habit") { c.name = src.name + " (copy)"; c.done = {}; c.ord = Date.now(); }
+    else { c.title = src.title + " (copy)"; c.done = null; c.spent = 0; c.cnt = 0; delete c.tord; c.rem = (c.rem || []).map((r) => ({ ...r, id: uid() })); c.subs = (c.subs || []).map((x) => ({ ...x, d: false })); }
+    put(c); toast("Duplicated at the same time (held 5 seconds).", () => del(c.id)); done();
+  },
+  edDup() {
+    const id = ed.it.id; closeSheet(false);
+    const src = db.recs[id]; if (!src) return;
+    const c = { ...JSON.parse(JSON.stringify(src)), id: uid(), title: src.title + " (copy)", done: null, created: Date.now(), spent: 0, cnt: 0, ord: undefined, tord: undefined };
+    c.rem = (c.rem || []).map((r) => ({ ...r, id: uid() })); c.subs = (c.subs || []).map((x) => ({ ...x, d: false }));
+    put(c); toast("Duplicated.", () => del(c.id)); editItem(c.id);
+  },
+  hdDup() {
+    const id = hd.id; closeSheet(false);
+    const src = db.recs[id]; if (!src) return;
+    const c = { ...JSON.parse(JSON.stringify(src)), id: uid(), name: src.name + " (copy)", done: {}, created: Date.now(), ord: Date.now() };
+    put(c); toast("Duplicated.", () => del(c.id)); editHabit(c.id);
+  },
   lpEdit(el) { closeSheet(true); el.dataset.h === "1" ? editHabit(el.dataset.id) : editItem(el.dataset.id); },
   lpDel(el) {
     const id = el.dataset.id, prev = db.recs[id]; closeSheet(true);
@@ -2770,6 +2793,7 @@ function tlStart(e) {
   if (!rail) return;
   const touch = e.pointerType === "touch";
   tld = { mode: rz ? "size" : blk ? "move" : "tray", el: blk || trc, rail, id: (rz || blk || trc).dataset.id, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, sc0: $("#main").scrollTop, on: false, pid: e.pointerId, top0: blk ? parseFloat(blk.style.top) : 0, h0: blk ? parseFloat(blk.style.height) : 0, timer: 0 };
+  if (tld.mode === "move") { const t1 = tld; t1.dupT = setTimeout(() => { if (tld === t1 && !t1.on) { tld = null; clearTimeout(t1.timer); t1.el.classList.remove("lift"); lpFired = true; buzz([20, 40, 20]); A.tlDup({ dataset: { id: t1.id } }); } }, 5000); }
   if (touch && tld.mode !== "size") { const t0 = tld; t0.timer = setTimeout(() => { if (tld === t0) { t0.armed = true; navigator.vibrate && buzz(15); t0.el.classList.add("lift"); } }, 320); } else tld.armed = true;
 }
 // Positions the dragged thing from the last pointer position, allowing for how far the page has scrolled since the drag began.
@@ -2793,8 +2817,8 @@ function tlMove(e) {
   const dy = e.clientY - tld.y0, dx = e.clientX - tld.x0;
   if (!tld.on) {
     if (Math.hypot(dx, dy) < 6) return;
-    if (!tld.armed) { clearTimeout(tld.timer); tld = null; return; }
-    tld.on = true; tld.el.classList.add("lift"); document.body.classList.add("tldrag");
+    if (!tld.armed) { clearTimeout(tld.timer); clearTimeout(tld.dupT); tld = null; return; }
+    clearTimeout(tld.dupT); tld.on = true; tld.el.classList.add("lift"); document.body.classList.add("tldrag");
     if (tld.mode === "tray") { const g = tld.ghost = tld.el.cloneNode(true); g.classList.add("ghostchip"); document.body.appendChild(g); }
     tld.raf = requestAnimationFrame(tlScroll);
   }
@@ -2803,7 +2827,7 @@ function tlMove(e) {
 }
 function tlEndDrag(e, cancel) {
   if (!tld || (e && e.pointerId !== tld.pid)) return;
-  const t = tld; tld = null; clearTimeout(t.timer); cancelAnimationFrame(t.raf);
+  const t = tld; tld = null; clearTimeout(t.timer); clearTimeout(t.dupT); cancelAnimationFrame(t.raf);
   t.el.classList.remove("lift"); document.body.classList.remove("tldrag"); if (t.ghost) t.ghost.remove();
   if (!t.on) { if (t.stale) render(); return; }
   tlEnd = Date.now();
