@@ -1307,9 +1307,41 @@ function pushWidget() {
     } catch (e) {}
   }, 500);
 }
+// In the Android app, upcoming "alarm" reminders are handed to Android's own alarm clock,
+// so they ring on the alarm volume even when the app is closed or the phone is locked.
+let alT = 0, alAsked = false;
+function pushAlarms() {
+  const A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.OnwardAlarm;
+  if (!A) return;
+  clearTimeout(alT);
+  alT = setTimeout(() => {
+    try {
+      const now = Date.now(), s = set(), o = O(), out = {};
+      for (const r of [...items(), ...habits()]) {
+        for (const f of fires(r, s, now)) {
+          if (!f.ch.includes("alarm") || f.at <= now + 5000 || f.at > now + 14 * DAY) continue;
+          const hi = /:h(\d+)$/.exec(f.key);
+          if (hi && f.at < startToday() + DAY && ((r.done || {})[today()] || 0) >= habitNeed(r, +hi[1])) continue;
+          out[f.key + "@" + f.at] = { at: f.at, id: r.id, title: r.title || r.name || "Onward", body: r.type === "habit" ? "Habit check-in" : fmtWhen(r, o, now) };
+        }
+      }
+      const keys = Object.keys(out).sort((a, b) => out[a].at - out[b].at).slice(0, 150), pick = {};
+      for (const k of keys) pick[k] = out[k];
+      if (keys.length && !alAsked) { alAsked = true; A.request().catch(() => {}); }
+      A.set({ json: JSON.stringify(pick) }).catch(() => {});
+    } catch (e) {}
+  }, 800);
+}
+// Tapping the alarm notification opens the ring screen for that reminder.
+function alarmLaunch() {
+  const A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.OnwardAlarm;
+  if (!A) return;
+  A.launch().then((r) => { if (r && r.id) sync().then(() => openFromLink(r.id, true)); }).catch(() => {});
+}
 function render() {
   if (drag || tld) { (drag || tld).stale = true; return; }
   pushWidget();
+  pushAlarms();
   $("#names").innerHTML = pastNames().map((n) => '<option value="' + esc(n) + '">').join("");
   const main = $("#main"), a = document.activeElement, keep = a && a.id && main.contains(a) ? { id: a.id, v: a.value, s: a.selectionStart } : null, y = main.scrollTop;
   const drafts = {};
@@ -2987,11 +3019,13 @@ applyTheme();
 if (db.recs.settings && db.recs.settings.tzOff !== DEF.tzOff) put({ ...set(), tzOff: DEF.tzOff });
 render();
 window.addEventListener("pagehide", () => { if (saveT) flush(); });
-document.addEventListener("visibilitychange", () => { if (document.hidden) { if (saveT) flush(); } else { sync(); render(); if (ticking()) wakeOn(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { if (saveT) flush(); } else { sync(); render(); alarmLaunch(); if (ticking()) wakeOn(); } });
 window.addEventListener("online", sync);
 setInterval(() => { if (!document.hidden) sync(); }, 60000);
 setInterval(foTick, 500);
 setInterval(checkAlarms, 10000);
+alarmLaunch();
+{ const A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.OnwardAlarm; if (A && A.addListener) A.addListener("alarmOpen", () => alarmLaunch()); }
 let lastDay = today();
 setInterval(() => {
   if (today() !== lastDay) { lastDay = today(); memo = null; render(); }

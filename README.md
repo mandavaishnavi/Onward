@@ -81,11 +81,12 @@ Each channel also has a **Send a test** button.
 
 ## Honest limits
 
-- **Alarm**: a web app cannot ring like the Clock app while it is closed. "Alarm" sends
-  a notification that stays on screen until dismissed, with a long vibration and
-  Done / Snooze buttons. If the app is open, it rings full-screen with sound. For
-  something loud while the phone is locked, give the Onward notification channel a
-  loud sound in Android settings, or add Telegram to that reminder.
+- **Alarm**: in the Android app (the `mobile/` shell) alarms are handed to Android's own
+  alarm clock, so they ring on the alarm volume with the app closed and the phone locked,
+  with a Snooze button. Open Onward once after installing so it can schedule them. In a
+  browser or installed PWA, a web app cannot ring like the Clock app: "Alarm" there sends
+  a notification that stays on screen with a long vibration. If the app is open, it rings
+  full-screen with sound.
 - Reminders are checked once a minute, so they can arrive up to a minute late.
 - Times use your device's fixed UTC offset (correct for India; no daylight saving).
 - If the same record is edited on two devices while both are offline, the later edit wins.
