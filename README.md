@@ -15,11 +15,15 @@ A personal tasks + calendar + habits app for phone and laptop, hosted on Cloudfl
   delete, a calendar that deepens with how much of a day is done, day detail, streaks,
   tally marks, and the tap counter with saved entries. A habit done n times a day can
   have up to n reminder times.
-- **Now** (Foothold, built in): one step of one task at a time. "Start with 2 minutes",
-  a 60 minute dial, "Make it smaller", an "I'm stuck" helper, "Not now" with a note on
-  where you left off, guess vs. tracked time, a "left today" bar and a brain dump.
-  A session log, and charts of minutes focused by day, week or month, filtered by
-  tasks, habits or tag.
+- **Focus timer**: Pomodoro (with short and long breaks, optional auto-start) or
+  stopwatch, linked to a task or habit. Pause, add or remove minutes, jot a focus note,
+  full screen, background sounds and saved one-tap timers. Every session ends with a
+  record you can correct on the spot; records can also be added, edited or deleted
+  later. Statistics by day, week, month and year, split by task, list and tag. A push
+  notification tells you when a countdown ends while the app is closed.
+- **One step** (Foothold, built in): one step of one task at a time. "Start with 2
+  minutes", "Make it smaller", an "I'm stuck" helper, "Not now" with a note on where you
+  left off, guess vs. tracked time, a "left today" bar and a brain dump.
 - **AI suggestions** (Cloudflare Workers AI, free daily allowance): "Break it down for
   me" turns a task into small steps, and "Suggest" offers icons for tasks and habits.
   Only that one task's name, notes and steps are sent, and only when you tap.
@@ -37,8 +41,8 @@ A personal tasks + calendar + habits app for phone and laptop, hosted on Cloudfl
   channels: push, alarm, Telegram, email. Optional nudging until the task is done, and
   quiet hours that hold everything except alarms until morning.
 - **Game layer**: XP, levels, a day streak with freezes, three daily quests, confetti.
-- **ADHD-friendly**: "Pick one for me", a "tiniest first step" field, "Just 5 min"
-  focus timer, overdue tasks shown as "carried over" with one-tap "move all to today",
+- **ADHD-friendly**: "Pick one for me", a "tiniest first step" field, "Just 2 minutes"
+  focus start, overdue tasks shown as "carried over" with one-tap "move all to today",
   a Quick wins filter, and a morning plan message.
 
 ## Deploy (about 10 minutes)
@@ -91,12 +95,14 @@ Each channel also has a **Send a test** button.
 - If the same record is edited on two devices while both are offline, the later edit wins.
 - AI suggestions need a connection and sync turned on. They use open models, so treat
   the steps as a starting point.
-- Not built yet from TickTick: Kanban, Eisenhower matrix, timeline, countdowns,
-  statistics pages, sharing/collaboration, widgets, calendar subscriptions.
+- The timer-finished push can arrive up to a minute late, like other reminders.
+- Not built yet from TickTick: Kanban, Eisenhower matrix, countdowns, custom filters,
+  list folders and sections, attachments, sharing/collaboration, calendar subscriptions.
 
 ## Layout
 
     public/index.html, app.css, app.js   the app
     public/shared.js                     date/repeat/reminder logic used by app and server
+    public/timer.js                      the focus timer's logic
     public/sw.js                         offline cache + push notifications
     src/worker.js                        sync API, reminder cron, push/Telegram/email

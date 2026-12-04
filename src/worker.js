@@ -94,7 +94,7 @@ async function handleSync(req, env) {
     const st = accepted.map((c) => upsert(env, c, rev++));
     const s = accepted.find((c) => c.id === "settings");
     if (s) { all = s.tzOff !== set.tzOff || s.alldayAt !== set.alldayAt; set = s; }
-    let todo = accepted.filter((c) => c.type === "item" || c.type === "habit");
+    let todo = accepted.filter((c) => c.type === "item" || c.type === "habit" || c.type === "timer");
     if (all) {
       // The clock settings changed, so every reminder time has to be worked out again.
       const { results } = await env.DB.prepare("SELECT data FROM recs WHERE type IN ('item','habit')").all();
@@ -300,13 +300,21 @@ async function tick(env) {
     let ch = [];
     try { ch = JSON.parse(r.ch); } catch (e) {}
     // Quiet hours: anything that is not an alarm waits until the window ends.
-    const hold = live && !ch.includes("alarm") ? quietUntil(set, now) : 0;
+    const timer = rec && rec.type === "timer";
+    if (timer && (rec.status !== "run" || now - r.fire > 15 * MIN)) live = false;
+    const hold = live && !timer && !ch.includes("alarm") ? quietUntil(set, now) : 0;
     if (hold) { await env.DB.prepare("UPDATE rem SET fire = ? WHERE rk = ? AND orig = ?").bind(hold, r.rk, r.orig).run(); continue; }
     const again = live && rec.type === "item" && r.nleft > 0;
     // Mark first, send second: if sending crashes, the reminder is not repeated forever.
     if (again) await env.DB.prepare("UPDATE rem SET fire = ?, nleft = nleft - 1, fired = fired + 1 WHERE rk = ? AND orig = ?").bind(now + r.nag * MIN, r.rk, r.orig).run();
     else await env.DB.prepare("UPDATE rem SET sent = 1, fired = fired + 1 WHERE rk = ? AND orig = ?").bind(r.rk, r.orig).run();
-    if (live) {
+    if (live && timer) {
+      const on = rec.ref ? await getRec(env, rec.ref) : null, brk = rec.phase === "break";
+      const msg = { title: brk ? "Break over" : "Focus time is up", body: on ? on.title || on.name : brk ? "Ready for the next one?" : "Open Onward to check the record.", tag: "timer" };
+      let res;
+      try { res = await notify(env, ch, msg, ""); } catch (e) { res = { error: String(e && e.message || e) }; }
+      await logSend(env, now, msg.title, res);
+    } else if (live) {
       const isHabit = rec.type === "habit", nagging = r.fired > 0, held = !nagging && r.fire - r.orig > 5 * MIN && !/:snz$/.test(r.rk);
       const msg = {
         title: (ch.includes("alarm") ? "⏰ " : "") + (isHabit ? rec.name : rec.title),

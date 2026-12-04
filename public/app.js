@@ -5,6 +5,7 @@ import { MIN, DAY, WD, MO, uid, tz, loc, dayKey, keyTs, addDays, fmtTime, fmtDay
   ord, cleanRep, occurrences, occFrom, repOver, repSkipped, step, repText, untilText, remText, fires, habitTimes, habitNeed, complete, taskLog, level } from "./shared.js";
 
 import { ICON_GROUPS, EMO2KEY, iconKey, iconHtml, startDecorating } from "./icons.js";
+import * as T from "./timer.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -330,14 +331,16 @@ function toggleTask(id, el) {
     if (l) del(l.id);
     return;
   }
-  const before = game().L, t = Date.now(), l = taskLog(it, t, set()), prev = { ...it };
-  put(complete(it, t, set())); put(l);
+  const before = game().L;
+  if (timer().ref === id && timer().phase === "focus" && timer().status !== "idle") foEnd(false);
+  const cur = db.recs[id], t = Date.now(), l = taskLog(cur, t, set()), prev = { ...cur };
+  put(complete(cur, t, set())); put(l);
   celebrate(l.xp, el, before);
   let extra = "", hid = "";
-  if (it.est && (it.spent || 0) >= 60) { // guess vs. tracked time, kept so future guesses get better
-    const actual = Math.max(1, Math.round(it.spent / 60));
-    hid = put({ id: "h" + uid(), type: "hist", title: it.title, est: it.est, actual, at: t }).id;
-    extra = " You guessed " + dur(it.est) + " and tracked " + dur(actual) + ".";
+  if (cur.est && (cur.spent || 0) >= 60) { // guess vs. tracked time, kept so future guesses get better
+    const actual = Math.max(1, Math.round(cur.spent / 60));
+    hid = put({ id: "h" + uid(), type: "hist", title: cur.title, est: cur.est, actual, at: t }).id;
+    extra = " You guessed " + dur(cur.est) + " and tracked " + dur(actual) + ".";
   }
   if (nw.id === id) { nw = { id: "", why: "" }; saveNw(); }
   const endT = startToday() + DAY, left = items().filter((x) => x.kind === "task" && !x.done && x.id !== id && x.at != null && x.at < endT && !x.shelf).length;
@@ -357,7 +360,8 @@ function untickTask(id) {
   if (it.done) return toggleTask(id);
   const l = logs().filter((x) => x.ref === id && x.k === "task" && dayKey(x.at, o) === t).sort((a, b) => b.at - a.at)[0];
   if (!l) return;
-  put({ ...it, at: l.prev != null ? l.prev : it.at, cnt: Math.max(0, (it.cnt || 1) - 1) });
+  const was = l.was || {};
+  put({ ...it, at: l.prev != null ? l.prev : it.at, cnt: Math.max(0, (it.cnt || 1) - 1), spent: (was.spent || 0) + (it.spent || 0), left: was.left || it.left || "", subs: was.subs || it.subs });
   del(l.id);
 }
 function tickHabit(id, d, el) {
@@ -604,12 +608,19 @@ function taskIcon(it, cls) {
 function taskTick(it, cls) {
   return '<button class="' + cls + '" style="--hc:' + esc(taskCol(it)) + ";--ik:" + inkOn(taskCol(it)) + '" data-a="toggle" data-id="' + it.id + '" aria-pressed="' + !!it.done + '" aria-label="' + (it.done ? "Mark not done: " : "Mark done: ") + esc(it.title) + '"></button>';
 }
+// Done as far as today goes: finished, or a repeat that was ticked today and has moved on to a later day.
+function doneForToday(it) {
+  if (it.done) return true;
+  return !!it.rep && it.at != null && it.at >= startToday() + DAY && taskDoneToday(it);
+}
 function row(it, opt = {}) {
   const o = O(), now = Date.now(), at = opt.occ != null ? opt.occ : it.at, meta = [], L = listOf(it);
+  const ticked = !!opt.today3 && !it.done && doneForToday(it);
   const late = it.kind === "task" && !it.done && at != null && at < (it.allDay ? startToday() : now);
   const endAt = it.kind === "event" && !it.allDay && it.dur && at != null ? at + it.dur * MIN : null;
   const endTxt = endAt == null ? "" : " – " + (dayKey(endAt, o) === dayKey(at, o) ? "" : fmtDay(endAt, o, now) + " ") + fmtTime(endAt, o);
-  if (at != null) meta.push('<span class="' + (late ? "late" : "") + '">' + esc((opt.timeOnly ? (it.allDay ? "All day" : fmtTime(at, o)) : fmtWhen({ at, allDay: it.allDay }, o, now)) + endTxt) + "</span>");
+  if (ticked) meta.push("Done today · next " + esc(fmtDay(it.at, o, now)));
+  else if (at != null) meta.push('<span class="' + (late ? "late" : "") + '">' + esc((opt.timeOnly ? (it.allDay ? "All day" : fmtTime(at, o)) : fmtWhen({ at, allDay: it.allDay }, o, now)) + endTxt) + "</span>");
   if (onShelf(it)) meta.push("Meaning to · " + waited(it));
   if (it.kind === "event" && !it.allDay && it.dur) meta.push("⏱ " + dur(it.dur));
   if (it.rep) meta.push("↻ " + esc(repText(it.rep) + untilText(it.rep)));
@@ -622,9 +633,10 @@ function row(it, opt = {}) {
     ? '<span class="evbar" style="background:' + esc(taskCol(it)) + '"></span>'
     : taskIcon(it, "tico");
   const gr = opt.grip ? '<span class="grip" aria-label="Drag to reorder ' + esc(it.title) + '" role="button" tabindex="0" data-id="' + it.id + '">' + GRIP + "</span>" : "";
-  return '<div class="row' + (it.kind === "task" && !opt.ghost ? " task" : "") + (it.done ? " done" : "") + (opt.ghost ? " ghost" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0">' + gr + lead +
+  const tickBtn = ticked ? '<button class="tick" style="--hc:' + esc(taskCol(it)) + ";--ik:" + inkOn(taskCol(it)) + '" data-a="untick" data-k="task" data-id="' + it.id + '" aria-pressed="true" aria-label="Mark not done: ' + esc(it.title) + '"></button>' : taskTick(it, "tick");
+  return '<div class="row' + (it.kind === "task" && !opt.ghost && !ticked ? " task" : "") + (it.done || ticked ? " done" : "") + (opt.ghost ? " ghost" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0">' + gr + lead +
     '<div class="rt"><div class="ti">' + esc(it.title) + "</div>" + (it.step && !it.done ? '<div class="st">→ ' + esc(it.step) + "</div>" : "") +
-    (meta.length ? '<div class="me">' + meta.join(" · ") + "</div>" : "") + "</div>" + (it.kind === "task" && !opt.ghost ? taskTick(it, "tick") : "") + "</div>";
+    (meta.length ? '<div class="me">' + meta.join(" · ") + "</div>" : "") + "</div>" + (it.kind === "task" && !opt.ghost ? tickBtn : "") + "</div>";
 }
 const quickAdd = (ph) => '<div class="card qa"><input id="qa" type="text" list="names" enterkeyhint="done" autocomplete="off" placeholder="' + esc(ph) +
   '" aria-label="Quick add"><button data-a="qaAdd" aria-label="Add">+</button></div><div class="qap" id="qap"></div>';
@@ -740,7 +752,7 @@ function vToday() {
   if (isRest) h += '<div class="card restc"><b>Rest day</b><span>Your streak is safe today. Do something small only if you want to.</span><button class="link" data-a="rest">Undo</button></div>';
   h += recapCard();
   h += planCard([...late, ...cur.filter((x) => x.it.kind === "task").map((x) => x.it)].filter((i, n, a) => a.indexOf(i) === n && i.plan !== t));
-  if (planned.length) h += '<div class="sec">Your 3 <span class="n">' + planned.filter((i) => i.done).length + "/" + planned.length + '</span><button data-a="tab" data-v="line">Put on timeline</button></div><div class="card list">' + planned.sort((a, b) => !!a.done - !!b.done || byAt(a, b)).map((i) => row(i)).join("") + "</div>";
+  if (planned.length) h += '<div class="sec">Your 3 <span class="n">' + planned.filter(doneForToday).length + "/" + planned.length + '</span><button data-a="tab" data-v="line">Put on timeline</button></div><div class="card list">' + planned.sort((a, b) => doneForToday(a) - doneForToday(b) || byAt(a, b)).map((i) => row(i, { today3: true })).join("") + "</div>";
   if (q.picks.length) {
     const st = q.picks.map(questState), n = st.filter((s) => s.ok).length;
     h += '<div class="card quests"><h3>🎯 Today’s quests <span>' + n + "/" + q.picks.length + ' · +15 XP each</span><button class="qshuf" data-a="questShuffle" aria-label="Swap the unfinished quests for different ones">↻</button></h3>' +
@@ -1020,22 +1032,291 @@ function cycleDay(id, k, el) {
   put({ ...h, done: dn });
 }
 
-// ---------- Now: one step at a time (Foothold), with the focus timer ----------
-let fo = null, nw = { id: "", why: "" }, np = { panel: "", stuck: "", prompt: "", skip: [] }, wl = null;
-try { fo = JSON.parse(lsGet("onward.focus")); } catch (e) {}
+// ---------- Focus: the timer, and Now (one step at a time, from Foothold) ----------
+let nw = { id: "", why: "" }, np = { panel: "", stuck: "", prompt: "", skip: [] }, wl = null;
 try { nw = JSON.parse(lsGet("onward.now")) || nw; } catch (e) {}
-const saveFo = () => lsSet("onward.focus", JSON.stringify(fo));
 const saveNw = () => lsSet("onward.now", JSON.stringify(nw));
 const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600); return (h ? h + ":" : "") + pad(Math.floor((s % 3600) / 60)) + ":" + pad(s % 60); };
-// A stopwatch counts up: fo.sw is set, fo.start is when it last started (0 while paused), fo.acc is time banked before that.
-const swElapsed = () => (fo.acc || 0) + (fo.start ? Date.now() - fo.start : 0);
-const ticking = () => !!(fo && (fo.end || (fo.sw && fo.start)));
-const foShown = () => (fo.sw ? mmss(Math.floor(swElapsed() / 1000) * 1000) : mmss(fo.end ? fo.end - Date.now() : fo.left) + " left");
 const dur = (m) => { m = Math.round(m); if (m < 60) return m + " min"; const h = Math.floor(m / 60), r = m % 60; return r ? h + " h " + r + " m" : h + " h"; };
-const running = () => !!(fo && (fo.end || fo.left || fo.sw));
 const nowTask = () => { const it = db.recs[nw.id]; return it && !it.del && !it.done && it.kind === "task" ? it : null; };
-const wakeOn = () => { try { if (navigator.wakeLock && !wl) navigator.wakeLock.request("screen").then((l) => { wl = l; l.addEventListener("release", () => { wl = null; }); }).catch(() => {}); } catch (e) {} };
-const wakeOff = () => { try { if (wl) { wl.release(); wl = null; } } catch (e) {} };
+
+// The timer is one synced record, so a reload, a locked phone or the other device all see the same thing.
+const fcfg = () => ({ ...T.FOCUS_DEF, ...(set().focus || {}) });
+const timer = () => { const r = db.recs.timer; return r && !r.del ? r : { ...T.idle(), id: "timer", type: "timer" }; };
+const saveT_ = (st) => put({ ...st, id: "timer", type: "timer", del: 0 });
+const named = (id) => { const r = db.recs[id]; return r && !r.del ? r.title || r.name || "" : ""; };
+const foShown = () => { const s = timer(), now = Date.now(); return s.len ? mmss(T.remaining(s, now)) : mmss(Math.floor(T.elapsed(s, now) / 1000) * 1000); };
+const wake = () => {
+  try {
+    const want = timer().status === "run" && fcfg().awake;
+    if (want && navigator.wakeLock && !wl && !document.hidden) navigator.wakeLock.request("screen").then((l) => { wl = l; l.addEventListener("release", () => { wl = null; }); }).catch(() => {});
+    else if (!want && wl) { wl.release(); wl = null; }
+  } catch (e) {}
+};
+
+// Background sound, made on the spot so nothing has to be downloaded.
+const NOISES = [["", "Off"], ["white", "White noise"], ["brown", "Deep noise"], ["rain", "Rain"], ["tick", "Ticking"]];
+let noiseNow = "", noiseStop = null;
+function noise(kind) {
+  if (kind === noiseNow) return;
+  if (noiseStop) noiseStop();
+  noiseStop = null; noiseNow = kind;
+  if (!kind) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+    if (kind === "tick") { const id = setInterval(() => beep([1100], 0.03, 0.06, "square", true), 1000); noiseStop = () => clearInterval(id); return; }
+    const rate = actx.sampleRate, buf = actx.createBuffer(1, rate * 2, rate), d = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; if (kind === "brown") { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w; }
+    const src = actx.createBufferSource(), g = actx.createGain(), f = actx.createBiquadFilter();
+    src.buffer = buf; src.loop = true; g.gain.value = kind === "brown" ? 0.25 : kind === "rain" ? 0.12 : 0.05;
+    f.type = "lowpass"; f.frequency.value = kind === "rain" ? 2500 : 12000;
+    src.connect(f); f.connect(g); g.connect(actx.destination); src.start();
+    noiseStop = () => { try { src.stop(); } catch (e) {} };
+  } catch (e) {}
+}
+const syncNoise = () => { const s = timer(); noise(s.status === "run" && s.phase === "focus" ? fcfg().noise : ""); };
+const afterTimer = () => { wake(); syncNoise(); if (timer().status === "idle") document.title = "Onward"; };
+
+// ---------- records ----------
+const focusLogs = (ref) => logs().filter((l) => l.k === "focus" && (ref === undefined || l.ref === ref)).sort((a, b) => b.at - a.at);
+const focusXp = (min) => Math.max(2, Math.round(min / 5) * 2);
+const recStart = (l) => l.start || l.at - (l.min || 0) * MIN;
+// A task's tracked time follows its records. A record from before the last tick of a repeat
+// belongs to that earlier occurrence, so it must not count towards the next one.
+function applySpent(ref, delta, when) {
+  const it = db.recs[ref];
+  if (!it || it.del || it.type !== "item" || !delta) return;
+  const ticks = logs().filter((l) => l.ref === ref && l.k === "task").sort((a, b) => a.at - b.at);
+  const closed = ticks.find((l) => l.at >= when);
+  if (!closed || !it.rep) put({ ...it, spent: Math.max(0, (it.spent || 0) + delta) });
+  // Unticking that occurrence later should bring back the corrected time, not the old one.
+  if (closed && it.rep && closed.was) put({ ...closed, was: { ...closed.was, spent: Math.max(0, (closed.was.spent || 0) + delta) } });
+  if (closed && it.est) { // keep guess vs. tracked for that occurrence in step
+    const from = ticks.filter((l) => l.at < closed.at).map((l) => l.at).pop() || 0;
+    const actual = focusLogs(ref).filter((l) => l.at > from && l.at <= closed.at).reduce((a, l) => a + (l.min || 0), 0);
+    const h = all("hist").find((x) => x.at === closed.at);
+    if (h) { if (actual) put({ ...h, actual }); else del(h.id); }
+    else if (actual) put({ id: "h" + uid(), type: "hist", title: it.title, est: it.est, actual, at: closed.at });
+  }
+}
+// Adds or changes one record. Everything that counts focus time reads from these.
+function saveRecord(prev, next) {
+  const min = Math.max(1, Math.round(next.min)), name = named(next.ref);
+  const rec = put({ ...prev, ...next, id: (prev && prev.id) || next.id, type: "log", k: "focus", min, xp: focusXp(min), at: next.start + min * MIN, del: 0,
+    title: "Focused " + min + " min" + (name ? ": " + name : "") });
+  if (prev && prev.ref !== rec.ref) { applySpent(prev.ref, -prev.min * 60, prev.at); applySpent(rec.ref, min * 60, rec.at); }
+  else applySpent(rec.ref, (min - (prev ? prev.min : 0)) * 60, prev ? prev.at : rec.at);
+  checkQuests();
+  return rec;
+}
+function deleteRecord(l) {
+  del(l.id); applySpent(l.ref, -(l.min || 0) * 60, l.at); checkQuests();
+}
+// Turns a finished session into its record. The id comes from the session, so two devices
+// that both see the end still make only one record, and a deleted one stays deleted.
+function logSession(x) {
+  const min = Math.round(x.ms / 60000), id = "lf-" + x.sid;
+  if (min < 1 || db.recs[id]) return null;
+  // Pauses are not focus time, so the record ends when it ended and is as long as the time actually focused.
+  return saveRecord(null, { id, ref: x.ref, min, start: x.end - min * MIN, note: x.note, mode: x.mode, pomo: x.pomo ? 1 : 0 });
+}
+
+// ---------- running the timer ----------
+let review = ""; // id of the record waiting to be shown
+function afterSession(x, quiet) {
+  const before = game().L, l = x && logSession(x);
+  if (!l) { if (x && !quiet) toast("Under a minute, so nothing was recorded."); return null; }
+  if (!quiet) { review = l.id; celebrate(l.xp, null, before, false); }
+  return l;
+}
+function foStart(min, starter, mode) {
+  const s = timer();
+  if (s.status !== "idle" && s.phase === "focus") foEnd(true);
+  const ref = nowTask() && ui.fv === "step" ? nw.id : ui.foRef != null ? ui.foRef : timer().ref;
+  saveT_(T.start(timer(), { mode: mode === "sw" ? "sw" : "pomo", min: min || fcfg().pomo, ref: named(ref) ? ref : "", starter }, Date.now(), uid()));
+  ui.fv = "timer"; ui.foRef = null; np.panel = ""; np.stuck = ""; beep([523]); afterTimer();
+}
+// quiet: another action ended the session, so do not pop the summary over it.
+function foEnd(quiet) {
+  const r = T.finish(timer(), Date.now(), fcfg());
+  saveT_(r.state); afterTimer();
+  return afterSession(r.session, quiet);
+}
+function openReview() {
+  if (!review || !$("#sheet").hidden || !$("#ring").hidden || document.hidden) return;
+  const l = db.recs[review]; review = "";
+  if (l && !l.del) openRecord(l, true);
+}
+function foTick() {
+  const s = timer(), now = Date.now(), r = T.tick(s, now, fcfg(), uid());
+  if (r) {
+    saveT_(r.state); afterTimer();
+    const body = named(s.ref);
+    beep([660, 880, 1100], 0.3, 0.5); buzz([300, 100, 300]);
+    const title = r.ended === "break" ? "Break over" : r.ended === "cap" ? "Stopwatch stopped at 4 hours" : s.starter ? "2 minutes done" : "Focus done";
+    try { if (document.hidden && "Notification" in window && Notification.permission === "granted") navigator.serviceWorker.ready.then((w) => w.showNotification(title, { body, tag: "timer", icon: "/icon-192.png" })); } catch (e) {}
+    if (r.session) afterSession(r.session); else toast(title);
+    render();
+  } else if (s.status === "run") {
+    const shown = foShown(), el = $("#clock"), ring = $("#fring"), hd = $("#hdt");
+    if (el) el.textContent = shown;
+    if (ring) ring.setAttribute("stroke-dashoffset", ringOffset(s, now));
+    if (hd) hd.textContent = "⏱ " + shown;
+    document.title = shown + " · Onward";
+    const em = Math.floor(T.elapsed(s, now) / MIN), ck = +set().chime;
+    if (s.phase === "focus" && ck > 0 && em > 0 && em % ck === 0 && ui.chimed !== s.sid + em) { ui.chimed = s.sid + em; beep([520], 0.3, 0.12); }
+  }
+  openReview();
+}
+// A timer left running by the old version is carried over once.
+function migrateTimer() {
+  let f = null;
+  try { f = JSON.parse(lsGet("onward.focus")); } catch (e) {}
+  if (!f) return;
+  lsSet("onward.focus", "null");
+  const now = Date.now(), ms = f.sw ? Math.min(T.SW_MAX, (f.acc || 0) + (f.start ? now - f.start : 0)) : f.ended ? 0 : f.min * MIN - Math.max(0, f.end ? f.end - now : f.left || 0);
+  if (ms >= MIN) afterSession({ sid: uid(), ref: f.ref || "", ms, end: f.end ? Math.min(now, f.end) : now, note: "", mode: f.sw ? "sw" : "pomo", pomo: false }, true);
+}
+const foNote = (v) => { const s = timer(); if (s.status !== "idle") saveT_({ ...s, note: v.slice(0, 500) }); };
+
+// ---------- the timer screen ----------
+const R = 108, CIRC = 2 * Math.PI * R;
+const ringOffset = (s, now) => (CIRC * (1 - (s.len ? T.remaining(s, now) / s.len : (T.elapsed(s, now) % 3600000) / 3600000))).toFixed(1);
+const fpIcon = (r) => r.type === "habit"
+  ? '<span class="fpi" style="background:' + calColor(r.color) + ";color:" + inkOn(calColor(r.color)) + '">' + (r.icon ? iconHtml(r.icon, 1) : "↻") + "</span>"
+  : '<span class="fpi task" style="background:' + taskCol(r) + ";color:" + inkOn(taskCol(r)) + '">' + (r.icon ? iconHtml(r.icon, 1) : "✓") + "</span>";
+function fpList(q) {
+  const o = O(), now = Date.now(), start = startToday(), f = (name) => !q || name.toLowerCase().includes(q), sel = ui.foPickRef || "";
+  const rowHtml = (id, icon, name, meta) => '<button class="fprow" data-a="foPickSet" data-id="' + id + '" aria-pressed="' + (sel === id) + '">' + icon + '<span class="pt"><b>' + esc(name) + "</b>" + (meta ? "<small>" + meta + "</small>" : "") + '</span><span class="fpk">' + (sel === id ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : "") + "</span></button>";
+  const tk = items().filter((i) => i.kind === "task" && !i.done && !doneForToday(i) && f(i.title));
+  const soon = tk.filter((i) => i.at != null && i.at < start + DAY).sort(byAt), later = tk.filter((i) => !(i.at != null && i.at < start + DAY)).sort(byAt).slice(0, 60);
+  const meta = (i) => [i.at != null ? fmtWhen(i, o, now) : onShelf(i) ? "Meaning to" : "", listOf(i) ? listOf(i).name : "", i.est ? "~" + dur(i.est) : ""].filter(Boolean).map(esc).join(" · ");
+  const hb = habits().filter((x) => f(x.name));
+  let h = q ? "" : rowHtml("", '<span class="fpi none">⏱</span>', "Nothing specific", "Just time, not tied to anything");
+  if (soon.length) h += '<div class="fpsec">Today and carried over</div>' + soon.map((i) => rowHtml(i.id, fpIcon(i), i.title, meta(i))).join("");
+  if (hb.length) h += '<div class="fpsec">Habits</div>' + hb.map((x) => rowHtml(x.id, fpIcon(x), x.name, [x.tag ? "#" + esc(x.tag) : "", (x.freq || 1) > 1 ? x.freq + " times a day" : ""].filter(Boolean).join(" · "))).join("");
+  if (later.length) h += '<div class="fpsec">Other tasks</div>' + later.map((i) => rowHtml(i.id, fpIcon(i), i.title, meta(i))).join("");
+  return h || '<div class="empty">Nothing matches “' + esc(q) + "”.</div>";
+}
+function timerView() {
+  const s = timer(), cfg = fcfg(), now = Date.now(), isIdle = s.status === "idle", brk = s.phase === "break";
+  const ref = isIdle && !brk ? (ui.foRef != null ? ui.foRef : s.ref) : s.ref;
+  const r = db.recs[ref], tgt = r && !r.del && (r.type === "habit" || !r.done) ? r : null;
+  const mode = isIdle && !brk ? ui.fm || s.mode : s.mode;
+  const shown = !isIdle ? foShown() : brk ? mmss(s.len) : mode === "sw" ? "00:00" : mmss(cfg.pomo * MIN);
+  const label = brk ? (s.long ? "Long break" : "Short break") : s.status === "pause" ? "Paused" : s.status === "run" ? (s.len ? "Ends " + fmtTime(T.endAt(s), O()) : "Counting up") : mode === "sw" ? "Stopwatch" : "Pomodoro";
+  let h = '<div class="fscreen' + (brk ? " brk" : "") + '">';
+  if (isIdle && !brk) h += '<div class="seg" role="group" aria-label="Timer type"><button data-a="foMode" data-v="pomo" aria-pressed="' + (mode === "pomo") + '">Pomodoro</button><button data-a="foMode" data-v="sw" aria-pressed="' + (mode === "sw") + '">Stopwatch</button></div>';
+  h += brk ? '<p class="ftask">Rest your eyes</p>' : '<button class="ftask" data-a="foPick">' + (tgt ? fpIcon(tgt) + "<span>" + esc(tgt.title || tgt.name) + "</span>" : "<span>Choose a task or habit</span>") + '<span class="chev">›</span></button>';
+  h += '<div class="fdial"><svg viewBox="0 0 240 240" aria-hidden="true"><circle class="ftrack" cx="120" cy="120" r="' + R + '"/><circle class="fprog" id="fring" cx="120" cy="120" r="' + R + '" transform="rotate(-90 120 120)" stroke-dasharray="' + CIRC.toFixed(1) + '" stroke-dashoffset="' + (isIdle ? 0 : ringOffset(s, now)) + '"/></svg>' +
+    '<div class="fread"><span id="clock" class="' + (shown.length > 5 ? "long" : "") + '">' + shown + "</span><small>" + label + "</small></div></div>";
+  if (isIdle && !brk && mode === "pomo") h += '<div class="fstep"><button class="chip" data-a="foLen" data-v="-5" aria-label="5 minutes shorter">−5</button><input class="in mini" id="foLenN-' + cfg.pomo + '" data-c="foLenSet" type="number" min="1" max="600" inputmode="numeric" value="' + cfg.pomo + '" aria-label="Pomodoro length in minutes"><button class="chip" data-a="foLen" data-v="5" aria-label="5 minutes longer">+5</button></div>';
+  if (!isIdle && s.len) h += '<div class="fstep"><button class="chip" data-a="foAdjust" data-v="-5">−5 min</button><button class="chip" data-a="foAdjust" data-v="-1">−1</button><button class="chip" data-a="foAdjust" data-v="1">+1</button><button class="chip" data-a="foAdjust" data-v="5">+5 min</button></div>';
+  if (isIdle && brk) h += '<div class="facts"><button class="btn big" data-a="foBreak">Start break</button><button class="btn ghost" data-a="foSkip">Skip break</button></div>';
+  else if (isIdle) h += '<div class="facts"><button class="btn big" data-a="foGoStart">Start</button><button class="link" data-a="foStarter">Just 2 minutes</button></div>';
+  else if (brk) h += '<div class="facts"><button class="btn" data-a="foPause">' + (s.status === "run" ? "Pause" : "Resume") + '</button><button class="btn ghost" data-a="foSkip">End break</button></div>';
+  else h += '<div class="facts"><button class="btn" data-a="foPause">' + (s.status === "run" ? "Pause" : "Resume") + '</button><button class="btn ghost" data-a="foFinish">Finish and record</button><button class="link danger" data-a="foDiscard">' + (ui.armDiscard === s.sid ? "Tap again to throw it away" : "Discard") + "</button></div>" +
+    '<textarea class="in fnote" id="fnote-' + s.sid + '" rows="2" placeholder="Focus note: anything on your mind" aria-label="Focus note">' + esc(s.note) + "</textarea>";
+  if (s.count) h += '<p class="hint fcount">' + s.count + (s.count === 1 ? " pomo" : " pomos") + " in this round · long break every " + cfg.every + "</p>";
+  return h + "</div>";
+}
+function savedTimers() {
+  const list = all("ftimer").sort((a, b) => (a.ord || 0) - (b.ord || 0));
+  return '<div class="sec">My timers<button data-a="ftNew">+ Add</button></div>' + (list.length ? '<div class="card list">' + list.map((t) => {
+    const r = db.recs[t.ref], total = focusLogs().filter((l) => (t.ref ? l.ref === t.ref : l.timer === t.id)).reduce((a, l) => a + (l.min || 0), 0);
+    return '<div class="hrow">' + (r && !r.del ? fpIcon(r) : '<span class="fpi none">⏱</span>') + '<div class="rt" data-a="ftEdit" data-id="' + t.id + '" role="button" tabindex="0"><div class="ti">' + esc(t.name) + '</div><div class="me">' + (t.mode === "sw" ? "Stopwatch" : "Pomodoro " + dur(t.min)) + (total ? " · " + dur(total) + " so far" : "") + '</div></div><button class="btn soft sm" data-a="ftGo" data-id="' + t.id + '" aria-label="Start ' + esc(t.name) + '">▶</button></div>';
+  }).join("") + "</div>" : '<p class="hint">Save the things you focus on often, and start them with one tap.</p>');
+}
+function recRow(l) {
+  const o = O();
+  return '<div class="hrow"><div class="rt" data-a="recEdit" data-id="' + l.id + '" role="button" tabindex="0"><div class="ti">' + esc(focusName(l)) + '</div><div class="me">' + fmtTime(recStart(l), o) + " to " + fmtTime(l.at, o) + (l.pomo ? " · pomo" : "") + (l.note ? " · " + esc(l.note) : "") + "</div></div><b>" + (l.min || 0) + ' min</b><span class="chev">›</span></div>';
+}
+function recordsBody() {
+  const o = O(), now = Date.now(), L = focusLogs(ui.recRef);
+  let h = '<button class="btn soft" style="width:100%" data-a="recAdd">+ Add a record</button>';
+  if (!L.length) return h + '<div class="empty">No focus records yet.</div>';
+  h += '<p class="hint" style="margin-top:8px">' + L.length + (L.length === 1 ? " record, " : " records, ") + dur(L.reduce((a, l) => a + (l.min || 0), 0)) + ". Tap one to change it.</p>";
+  let day = "";
+  for (const l of L.slice(0, 300)) {
+    const k = dayKey(l.at, o);
+    if (k !== day) {
+      h += (day ? "</div>" : "") + '<div class="sec">' + fmtDay(l.at, o, now) + ' <span class="n">' + dur(L.filter((x) => dayKey(x.at, o) === k).reduce((a, x) => a + (x.min || 0), 0)) + '</span></div><div class="card list">';
+      day = k;
+    }
+    h += recRow(l);
+  }
+  return h + "</div>" + (L.length > 300 ? '<p class="hint" style="margin-top:8px">Showing the latest 300.</p>' : "");
+}
+function openRecords(ref) { ui.recRef = ref; openSheet(ref ? "Focus: " + named(ref) : "Focus records", recordsBody(), null, "Close"); }
+
+// One form for the summary at the end of a session, for changing a record and for adding one.
+let rf = null;
+function recordBody() {
+  const l = rf.l, o = O();
+  const tk = items().filter((i) => i.kind === "task" && (!i.done || i.id === rf.ref)).sort(byAt), hb = habits();
+  const known = tk.some((i) => i.id === rf.ref) || hb.some((i) => i.id === rf.ref);
+  const task = db.recs[rf.ref], canTick = task && !task.del && task.type === "item" && !task.done && !doneForToday(task);
+  return (rf.end ? '<p class="ended">Recorded. Check the time below and change it if it is not right.</p>' : "") +
+    '<div class="f"><label>Minutes focused</label><div class="fstep"><button class="chip" data-a="recStep" data-v="-5">−5</button><button class="chip" data-a="recStep" data-v="-1">−1</button><input class="in mini" id="recMin" type="number" min="1" max="1440" inputmode="numeric" value="' + rf.min + '" aria-label="Minutes focused"><button class="chip" data-a="recStep" data-v="1">+1</button><button class="chip" data-a="recStep" data-v="5">+5</button></div></div>' +
+    '<div class="f"><label>Task or habit</label><select class="in" id="recRef" aria-label="Task or habit">' + opts([["", "Nothing specific"]].concat(known || !rf.ref ? [] : [[rf.ref, l ? focusName(l) : "Removed item"]], tk.map((i) => [i.id, i.title]), hb.map((i) => [i.id, "Habit: " + i.name])), rf.ref) + "</select></div>" +
+    '<div class="f"><label>Started</label><div class="r2">' + pickField("date", 'data-r="date"', dayKey(rf.start, o), "Date", { max: today() }) + pickField("time", 'data-r="time"', hhmm(rf.start), "Start time") + "</div></div>" +
+    '<div class="f"><label>Note</label><textarea class="in" id="recNote" rows="2" aria-label="Note">' + esc(rf.note) + "</textarea></div>" +
+    '<div class="f r2"><button class="btn" data-a="closeSheet">Save</button>' + (l ? '<button class="btn danger" data-a="recDel">Delete record</button>' : '<button class="btn ghost" data-a="cancelSheet">Cancel</button>') + "</div>" +
+    (rf.end && canTick ? '<div class="f"><button class="btn soft" style="width:100%" data-a="recTick">✓ Mark the task done</button></div>' : "") +
+    (rf.end && timer().phase === "break" && timer().status === "idle" ? '<div class="f"><button class="btn ghost" style="width:100%" data-a="recBreak">Save and start the ' + dur(timer().len / MIN) + " break</button></div>" : "");
+}
+function openRecord(l, atEnd) {
+  const min = l ? l.min : fcfg().pomo;
+  rf = { l, end: !!atEnd, ref: l ? l.ref : ui.recRef || "", min, start: l ? recStart(l) : Date.now() - min * MIN, note: (l && l.note) || "" };
+  openSheet(atEnd ? "Session done" : l ? "Edit record" : "Add record", recordBody(), saveRecordForm, "Save");
+}
+function saveRecordForm() {
+  if (!rf || !$("#recMin")) return;
+  const f = rf; rf = null;
+  const o = O(), min = Math.round(+$("#recMin").value), d = $('#sheet [data-r="date"]').value, tm = $('#sheet [data-r="time"]').value, ref = $("#recRef").value, note = $("#recNote").value.trim();
+  if (!(min >= 1 && min <= 1440)) return toast("Minutes must be from 1 to 1440, so nothing was changed.");
+  // With the date and time left alone, the end stays put and a longer or shorter record moves its start.
+  // That way correcting a session never pushes it past the moment it really ended.
+  const start = d === dayKey(f.start, o) && tm === hhmm(f.start) ? f.start + (f.min - min) * MIN : keyTs(d, o, ...tm.split(":").map(Number));
+  if (start > Date.now()) return toast("A record cannot start in the future, so nothing was changed.");
+  const l = f.l ? db.recs[f.l.id] : null;
+  if (l && l.min === min && l.ref === ref && (l.note || "") === note && recStart(l) === start) return;
+  saveRecord(l, { id: "lf-" + uid(), ref, min, start, note });
+}
+function focusLine(it) {
+  const L = focusLogs(it.id), m = L.reduce((a, l) => a + (l.min || 0), 0), p = L.filter((l) => l.pomo).length;
+  return '<div class="f"><span class="lab">Focus</span><button class="btn ghost" style="width:100%" data-a="edRecords">' + (L.length ? (p ? p + (p === 1 ? " pomo · " : " pomos · ") : "") + dur(m) + " recorded ›" : "No focus recorded yet ›") + "</button></div>";
+}
+function focusSetBody() {
+  const c = fcfg();
+  const num = (k, label, lo, hi) => '<div class="f"><label>' + label + '</label><input class="in" type="number" inputmode="numeric" min="' + lo + '" max="' + hi + '" data-c="foCfg" data-k="' + k + '" value="' + c[k] + '" aria-label="' + label + '"></div>';
+  const sw = (k, label) => '<div class="f"><label>' + label + '</label><select class="in" data-c="foCfg" data-k="' + k + '" aria-label="' + label + '">' + opts([["1", "On"], ["", "Off"]], c[k] ? "1" : "") + "</select></div>";
+  return num("pomo", "Pomodoro, minutes", 1, 600) + num("short", "Short break, minutes (0 for no breaks)", 0, 120) + num("long", "Long break, minutes", 1, 120) + num("every", "Pomodoros before a long break", 1, 12) +
+    sw("autoBreak", "Start the break by itself") + sw("autoPomo", "Start the next pomodoro by itself") + sw("awake", "Keep the screen on while timing") +
+    '<div class="f"><label>Background sound</label><select class="in" data-c="foCfg" data-k="noise" aria-label="Background sound">' + opts(NOISES, c.noise) + "</select></div>";
+}
+function ftBody(t) {
+  const tk = items().filter((i) => i.kind === "task" && !i.done).sort(byAt);
+  return '<div class="f"><label>Name</label><input class="in" id="ftName" autocomplete="off" list="names" value="' + esc(t.name) + '" aria-label="Timer name"></div>' +
+    '<div class="f"><label>Linked to</label><select class="in" id="ftRef" aria-label="Linked task or habit">' + opts([["", "Nothing"]].concat(tk.map((i) => [i.id, i.title]), habits().map((i) => [i.id, "Habit: " + i.name])), t.ref) + "</select></div>" +
+    '<div class="f"><label>Type</label><select class="in" id="ftMode" aria-label="Timer type">' + opts([["pomo", "Pomodoro"], ["sw", "Stopwatch"]], t.mode) + "</select></div>" +
+    '<div class="f"><label>Minutes (Pomodoro only)</label><input class="in" id="ftMin" type="number" min="1" max="600" inputmode="numeric" value="' + t.min + '" aria-label="Minutes"></div>' +
+    '<div class="f r2"><button class="btn" data-a="closeSheet">Save</button>' + (t.id ? '<button class="btn danger" data-a="ftDel">Delete</button>' : '<button class="btn ghost" data-a="cancelSheet">Cancel</button>') + "</div>";
+}
+let ft = null;
+function openFt(t) {
+  ft = t || { id: "", name: "", ref: "", mode: "pomo", min: fcfg().pomo };
+  openSheet(t ? "Edit timer" : "New timer", ftBody(ft), () => {
+    if (!ft || !$("#ftName")) return;
+    const ref = $("#ftRef").value, name = $("#ftName").value.trim() || named(ref);
+    if (name) put({ ...ft, id: ft.id || "ft" + uid(), type: "ftimer", name, ref, mode: $("#ftMode").value, min: Math.min(600, Math.max(1, Math.round(+$("#ftMin").value) || fcfg().pomo)), ord: ft.ord || Date.now() });
+    ft = null;
+  }, "Save");
+}
+
+// ---------- Now: one step at a time ----------
 // How much of your day is left, between the day start and end set in Settings.
 function dayLeft() {
   const s = set(), d = new Date(), m = (x) => { const p = String(x || "0:0").split(":"); return +p[0] * 60 + (+p[1] || 0); };
@@ -1046,8 +1327,6 @@ function dayLeft() {
   return { label: fmtTime(Date.now(), O()) + " · " + label, pct: Math.round(frac * 100) };
 }
 function setNow(id, why) {
-  if (running() && fo.ref !== id) foFinish(true, true);
-  if (fo && fo.ended) { fo = null; saveFo(); }
   nw = { id, why: why || "" }; saveNw();
   np.panel = ""; np.stuck = "";
 }
@@ -1075,7 +1354,7 @@ function pickNow() {
   return true;
 }
 const openShrink = (prompt) => { np.panel = "shrink"; np.prompt = prompt; };
-// Asks the AI for steps for the task on the Now tab and shows them to accept or reject.
+// Asks the AI for steps for the task on the Now view and shows them to accept or reject.
 async function nowAi(kind) {
   const it = nowTask();
   if (!it) return;
@@ -1099,60 +1378,8 @@ const STUCK = {
     setNow(p.t.id, p.why);
   } },
 };
-function foStart(min, starter) {
-  const it = nowTask();
-  const ref = it ? it.id : (fo && fo.ended && fo.ref) || ui.foRef || "";
-  fo = min === "sw" ? { ref, sw: 1, start: Date.now(), acc: 0, min: 0, lastChk: 0 } : { ref, min, end: Date.now() + min * MIN, starter: !!starter, lastChk: 0 };
-  np.panel = ""; np.stuck = ""; saveFo(); wakeOn(); beep([523]);
-}
-// Adds the time actually spent to the task, so guesses can be compared with reality.
-function foBank() {
-  const left = fo.end ? fo.end - Date.now() : fo.left || 0, secs = fo.sw ? Math.min(4 * 3600, Math.round(swElapsed() / 1000)) : Math.max(0, Math.round((fo.min * MIN - Math.max(0, left)) / 1000)), it = db.recs[fo.ref];
-  if (it && it.type === "item" && !it.del && secs) put({ ...it, spent: (it.spent || 0) + secs });
-  return secs;
-}
-function foFinish(early, quiet) {
-  if (!running()) return;
-  const was = fo, min = Math.round(foBank() / 60), ref = db.recs[was.ref], before = game().L;
-  fo = early ? null : { ref: was.ref, ended: 1, min: was.min, starter: was.starter }; saveFo(); wakeOff();
-  document.title = "Onward";
-  if (min >= 1) {
-    const xp = Math.max(2, Math.round(min / 5) * 2);
-    put({ id: "l" + uid(), type: "log", k: "focus", ref: ref ? ref.id : "", title: "Focused " + min + " min" + (ref ? ": " + (ref.title || ref.name) : ""), at: Date.now(), xp, min });
-    if (!quiet) { celebrate(xp, $("#clock"), before, !early); toast(early ? "Stopped at " + min + " min. That still counts. +" + xp + " XP" : (was.starter ? "2 minutes done. Starting was the hard part." : dur(min) + " done.") + " +" + xp + " XP"); }
-  } else if (!quiet) toast("Stopped. Nothing lost.");
-  if (!early) {
-    beep([660, 880, 1100], 0.3, 0.5); if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
-    try { if (document.hidden && "Notification" in window && Notification.permission === "granted") navigator.serviceWorker.ready.then((r) => r.showNotification(was.starter ? "2 minutes done" : dur(was.min) + " done", { body: ref ? ref.title || ref.name : "", tag: "timer", icon: "/icon-192.png" })); } catch (e) {}
-  }
-  checkQuests(); render();
-}
-function foTick() {
-  const hd = $("#hdt");
-  if (!ticking()) { if (hd && !running()) hd.hidden = true; return; }
-  const now = Date.now(), left = fo.sw ? 0 : fo.end - now, gone = fo.sw ? swElapsed() : fo.min * MIN - left;
-  if (!fo.sw && left <= 0) return foFinish(false);
-  if (fo.sw && gone >= 4 * 3600e3) { foFinish(true, true); toast("Stopwatch stopped itself at 4 hours and logged them."); return; }
-  const em = Math.floor(gone / MIN), ck = +set().chime;
-  if (ck > 0 && em > 0 && em % ck === 0 && fo.lastChk !== em) { fo.lastChk = em; saveFo(); beep([520], 0.3, 0.12); }
-  const el = $("#clock"), w = $("#wedge"), shown = fo.sw ? mmss(Math.floor(gone / 1000) * 1000) : mmss(left);
-  if (el) el.textContent = shown;
-  if (w) w.setAttribute("stroke-dasharray", (Math.min(1, (fo.sw ? gone % 3600000 : left) / 3600000) * 169.65).toFixed(2) + " 169.65");
-  if (hd) hd.textContent = "⏱ " + foShown();
-  document.title = shown + " · Onward";
-}
-// A 60 minute dial, so 25 minutes always looks like 25 minutes.
-function dial() {
-  const left = fo.sw ? swElapsed() % 3600000 : Math.max(0, fo.end ? fo.end - Date.now() : fo.left);
-  let ticks = "";
-  for (let i = 0; i < 12; i++) { const a = (i * Math.PI) / 6, x = Math.sin(a), y = -Math.cos(a); ticks += '<line x1="' + (60 + x * 55).toFixed(1) + '" y1="' + (60 + y * 55).toFixed(1) + '" x2="' + (60 + x * 59).toFixed(1) + '" y2="' + (60 + y * 59).toFixed(1) + '"/>'; }
-  return '<div class="timer"><svg class="disc" viewBox="0 0 120 120" role="img" aria-label="Time left, shown on a 60 minute dial"><circle class="face" cx="60" cy="60" r="54"/>' +
-    '<circle class="wedge" id="wedge" cx="60" cy="60" r="27" stroke-width="54" transform="rotate(-90 60 60)" stroke-dasharray="' + (Math.min(1, left / 3600000) * 169.65).toFixed(2) + ' 169.65"/>' + ticks + '<circle class="hub" cx="60" cy="60" r="3.5"/></svg>' +
-    '<div class="readout"><span class="tleft" id="clock">' + (fo.sw ? mmss(Math.floor(swElapsed() / 1000) * 1000) : mmss(left)) + '</span><span class="hint">' + (fo.sw ? (fo.start ? "stopwatch · counting up" : "stopwatch · paused") : fo.end ? "left · ends " + fmtTime(fo.end, O()) : "paused") +
-    '</span><span class="hint">' + (fo.sw ? "Runs until you finish it." : fo.starter ? "You can stop when it ends." : "Full dial is 60 minutes.") + "</span></div></div>";
-}
-// The suggested lengths are yours to change: "Edit" lets you remove any of them or add your own.
-const PRESET_DEF = { timers: [10, 25, 45], guesses: [5, 15, 30, 60, 120] };
+// The suggested guesses are yours to change: "Edit" lets you remove any of them or add your own.
+const PRESET_DEF = { guesses: [5, 15, 30, 60, 120] };
 const presets = (k) => (Array.isArray(set()[k]) ? set()[k] : PRESET_DEF[k]);
 function presetRow(k, label, pick, inputId, goAction, goLabel) {
   const edit = ui.pe === k;
@@ -1163,31 +1390,12 @@ function presetRow(k, label, pick, inputId, goAction, goLabel) {
     (edit ? '<button class="chip" data-a="peAdd" data-k="' + k + '" data-i="' + inputId + '">Add</button><button class="link" data-a="peEdit" data-k="' + k + '">Done</button>'
       : '<button class="chip" data-a="' + goAction + '">' + goLabel + '</button><button class="link" data-a="peEdit" data-k="' + k + '">Edit</button>') + "</div>";
 }
-// ---------- picker for what the standalone timer is timing ----------
-const fpIcon = (r) => r.type === "habit"
-  ? '<span class="fpi" style="background:' + calColor(r.color) + ";color:" + inkOn(calColor(r.color)) + '">' + (r.icon ? iconHtml(r.icon, 1) : "↻") + "</span>"
-  : '<span class="fpi task" style="background:' + taskCol(r) + ";color:" + inkOn(taskCol(r)) + '">' + (r.icon ? iconHtml(r.icon, 1) : "✓") + "</span>";
-function fpList(q) {
-  const o = O(), now = Date.now(), start = startToday(), f = (name) => !q || name.toLowerCase().includes(q);
-  const rowHtml = (id, icon, name, meta) => '<button class="fprow" data-a="foPickSet" data-id="' + id + '" aria-pressed="' + (ui.foRef === id) + '">' + icon + '<span class="pt"><b>' + esc(name) + "</b>" + (meta ? "<small>" + meta + "</small>" : "") + '</span><span class="fpk">' + (ui.foRef === id ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : "") + "</span></button>";
-  const tk = items().filter((i) => i.kind === "task" && !i.done && f(i.title));
-  const soon = tk.filter((i) => i.at != null && i.at < start + DAY).sort(byAt), later = tk.filter((i) => !(i.at != null && i.at < start + DAY)).sort(byAt).slice(0, 60);
-  const meta = (i) => [i.at != null ? fmtWhen(i, o, now) : onShelf(i) ? "Meaning to" : "", listOf(i) ? listOf(i).name : "", i.est ? "~" + dur(i.est) : ""].filter(Boolean).map(esc).join(" · ");
-  const hb = habits().filter((x) => f(x.name));
-  let h = q ? "" : rowHtml("", '<span class="fpi none">⏱</span>', "Nothing specific", "Just time, not tied to anything");
-  if (soon.length) h += '<div class="fpsec">Today and carried over</div>' + soon.map((i) => rowHtml(i.id, fpIcon(i), i.title, meta(i))).join("");
-  if (hb.length) h += '<div class="fpsec">Habits</div>' + hb.map((x) => rowHtml(x.id, fpIcon(x), x.name, [x.tag ? "#" + esc(x.tag) : "", (x.freq || 1) > 1 ? x.freq + " times a day" : ""].filter(Boolean).join(" · "))).join("");
-  if (later.length) h += '<div class="fpsec">Other tasks</div>' + later.map((i) => rowHtml(i.id, fpIcon(i), i.title, meta(i))).join("");
-  return h || '<div class="empty">Nothing matches “' + esc(q) + "”.</div>";
-}
-function timerBox(hasStep) {
-  const step = hasStep ? '<button class="btn" data-a="nwStepDone">Step done</button>' : "";
-  if (running()) return dial() + '<div class="acts">' + step + '<button class="btn ghost" data-a="foPause">' + (ticking() ? "Pause" : "Resume") + '</button><button class="btn ghost" data-a="foStop">' + (fo.sw ? "Finish" : "Finish early") + '</button><button class="btn ghost" data-a="foReset">Reset</button></div>';
-  if (fo && fo.ended) return '<p class="ended">' + (fo.starter ? "2 minutes done. Starting was the hard part." : dur(fo.min) + " done.") + '</p><div class="acts"><button class="btn" data-a="foStart" data-v="10">Keep going 10 min</button><button class="btn ghost" data-a="foStart" data-v="25">25 min</button>' +
-    (hasStep ? '<button class="btn ghost" data-a="nwStepDone">Step done</button>' : '<button class="btn ghost" data-a="foClear">Enough for now</button>') + "</div>";
-  return '<button class="btn big" data-a="foStart" data-v="2" data-s="1">Start with 2 minutes</button>' + presetRow("timers", "Or commit to", "foStart", "foCustom", "foCustom", "Start") +
-    '<div class="commit"><span class="hint">Or count up with no limit</span><button class="btn soft" style="width:100%;margin-top:6px" data-a="foStart" data-v="sw">▶ Start stopwatch</button></div>' +
-    (hasStep ? '<div class="acts"><button class="btn ghost" data-a="nwStepDone">Step done</button></div>' : "");
+function stepActions() {
+  const s = timer();
+  return (s.status !== "idle" && s.ref === nw.id && s.phase === "focus"
+    ? '<button class="btn big" data-a="foGo">Timer is on · ' + foShown() + " ›</button>"
+    : '<button class="btn big" data-a="foStarter">Start with 2 minutes</button><div class="acts"><button class="btn ghost" data-a="stepFocus" data-v="pomo">▶ Pomodoro</button><button class="btn ghost" data-a="stepFocus" data-v="sw">▶ Stopwatch</button></div>') +
+    '<div class="acts"><button class="btn soft" data-a="nwStepDone">Step done</button></div>';
 }
 function panelHtml() {
   const cancel = '<button class="link" data-a="nwClose">Cancel</button>';
@@ -1208,7 +1416,17 @@ function panelHtml() {
   return "";
 }
 const dumpForm = () => '<textarea class="in" id="dumpText" rows="5" placeholder="One thing per line. Messy is fine."></textarea><button class="btn" style="margin-top:8px" data-a="dumpGo">Add to my list</button>';
-function vFocus() {
+function guessHtml() {
+  const hs = all("hist").sort((a, b) => a.at - b.at);
+  let h = '<div class="sec">Guess vs. tracked time</div>';
+  if (!hs.length) return h + '<p class="hint">Guess how long a task takes, run the timer while you do it, and finish it. Your real ratio shows up here.</p>';
+  let e = 0, a = 0;
+  for (const x of hs) { e += x.est; a += x.actual; }
+  const r = a / e;
+  return h + '<div class="card nowc"><p>Across ' + hs.length + (hs.length === 1 ? " task" : " tasks") + ", things took <b>" + r.toFixed(1) + "×</b> your guess." + (hs.length >= 3 && r > 1.15 ? " Multiply your next guess by " + r.toFixed(1) + "." : "") + "</p>" +
+    hs.slice(-6).reverse().map((x) => '<p class="hint" style="margin-top:6px"><b>' + (x.actual / x.est).toFixed(1) + "×</b> " + esc(x.title) + ": guessed " + dur(x.est) + ", tracked " + dur(x.actual) + "</p>").join("") + "</div>";
+}
+function stepView() {
   const o = O(), t = today(), start = startToday(), it = nowTask();
   let h = "", tail = "";
   if (!it) {
@@ -1225,11 +1443,6 @@ function vFocus() {
     }
     const dl_ = logs().filter((l) => l.k === "task" && dayKey(l.at, o) === t && doneTick(l)).sort((a, b) => b.at - a.at).slice(0, 4);
     if (dl_.length) h += '<div class="sec">Done today · tap the circle to undo</div><div class="card list">' + dl_.map((l) => '<div class="row done"><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + fmtTime(l.at, o) + "</div></div>" + doneTick(l) + "</div>").join("") + "</div>";
-    const cand = db.recs[ui.foRef], tgt = cand && !cand.del && (cand.type === "habit" || !cand.done) ? cand : null; // a habit's "done" is its history, not a finished flag
-    if (!tgt) ui.foRef = "";
-    // What the timer is for: a button that opens a searchable picker, not the phone's plain dropdown.
-    h += '<div class="sec">' + (tail ? "Run a timer" : "Or just run a timer") + '</div><div class="card nowc">' + (running() || (fo && fo.ended) ? "" : '<button class="pickbtn" data-a="foPick" aria-label="Choose what the timer is for">' +
-      (tgt ? fpIcon(tgt) : '<span class="fpi none">⏱</span>') + '<span class="pt"><small>Timing</small><b>' + esc(tgt ? tgt.title || tgt.name : "Nothing specific") + '</b></span><span class="chev">›</span></button>') + timerBox(false) + "</div>";
   } else {
     const subs = it.subs || [], n = subs.length, dn = subs.filter((x) => x.d).length, st = subs.find((x) => !x.d) || (!n && it.step ? { t: it.step } : null);
     const park = '<button class="link" data-a="nwPark">Not now</button>';
@@ -1248,7 +1461,7 @@ function vFocus() {
       let dots = "";
       for (const x of subs) dots += '<i class="' + (x.d ? "d" : x === st ? "c" : "") + '"></i>';
       h += '<h1 class="step">' + esc(st.t) + "</h1>" + (n ? '<p class="prog"><span>Step ' + (dn + 1) + " of " + n + '</span><span class="dots" aria-hidden="true">' + dots + "</span></p>" : "");
-      h += np.panel ? panelHtml() : timerBox(true) + '<div class="links"><button class="link" data-a="nwShrink">Make it smaller</button><button class="link" data-a="nwStuck">I’m stuck</button><button class="link" data-a="aiSteps">✨ Suggest steps</button>' + park + '<button class="link" data-a="nwEdit">Edit task</button></div>';
+      h += np.panel ? panelHtml() : stepActions() + '<div class="links"><button class="link" data-a="nwShrink">Make it smaller</button><button class="link" data-a="nwStuck">I’m stuck</button><button class="link" data-a="aiSteps">✨ Suggest steps</button>' + park + '<button class="link" data-a="nwEdit">Edit task</button></div>';
     }
     h += it.est ? '<p class="guess"><span>Your guess: ' + dur(it.est) + " · tracked so far: " + dur((it.spent || 0) / 60) + '</span><button class="link" data-a="nwGuess" data-v="0">Change</button></p>'
       : '<div class="guess">' + presetRow("guesses", "Guess the whole task:", "nwGuess", "nwGuessN", "nwGuessC", "Set") + "</div>";
@@ -1256,29 +1469,32 @@ function vFocus() {
       '</ol><div class="inl"><input class="in" id="nwAdd" type="text" autocomplete="off" placeholder="Add a later step" aria-label="Add a later step"><button class="btn ghost" data-a="nwAdd">Add</button></div></details>';
     h += "</div>";
   }
-  const L = logs().filter((l) => dayKey(l.at, o) === t), mins = L.filter((l) => l.k === "focus").reduce((a, l) => a + (l.min || 0), 0);
-  h += '<div class="stats s3"><button class="card stat" data-a="foLog"><b>' + L.filter((l) => l.k === "focus").length + '</b><span>Sessions today ›</span></button><button class="card stat" data-a="foViz"><b>' + mins +
-    '</b><span>Minutes focused today ›</span></button><button class="card stat" data-a="stLog"><b>' + L.filter((l) => l.k === "step").length + "</b><span>Steps today ›</span></button></div>";
-  const hs = all("hist").sort((a, b) => a.at - b.at);
-  h += '<div class="sec">Guess vs. tracked time</div>';
-  if (!hs.length) h += '<p class="hint">Guess how long a task takes, run the timer while you do it, and finish it. Your real ratio shows up here.</p>';
-  else {
-    let e = 0, a = 0;
-    for (const x of hs) { e += x.est; a += x.actual; }
-    const r = a / e;
-    h += '<div class="card nowc"><p>Across ' + hs.length + (hs.length === 1 ? " task" : " tasks") + ", things took <b>" + r.toFixed(1) + "×</b> your guess." + (hs.length >= 3 && r > 1.15 ? " Multiply your next guess by " + r.toFixed(1) + "." : "") + "</p>" +
-      hs.slice(-6).reverse().map((x) => '<p class="hint" style="margin-top:6px"><b>' + (x.actual / x.est).toFixed(1) + "×</b> " + esc(x.title) + ": guessed " + dur(x.est) + ", tracked " + dur(x.actual) + "</p>").join("") + "</div>";
-  }
+  const steps = logs().filter((l) => l.k === "step" && dayKey(l.at, o) === t).length;
+  if (steps) h += '<p class="hint" style="margin-top:12px"><button class="link" data-a="stLog">' + steps + (steps === 1 ? " step" : " steps") + " done today ›</button></p>";
   return h + (tail ? '<div style="height:14px"></div>' + tail : "");
 }
-
+function vFocus() {
+  const view = ui.fv || "timer";
+  let h = '<div class="seg top" role="group" aria-label="Focus view"><button data-a="fView" data-v="timer" aria-pressed="' + (view === "timer") + '">Timer</button><button data-a="fView" data-v="step" aria-pressed="' + (view === "step") + '">One step</button></div>';
+  if (view === "step") return h + stepView();
+  const o = O(), t = today(), L = focusLogs().filter((l) => dayKey(l.at, o) === t);
+  h += '<div class="ftools"><button class="chip" data-a="foViz">Statistics</button><button class="chip" data-a="foLog">Records</button><button class="chip" data-a="foSet">Settings</button><button class="chip" data-a="foFull">Full screen</button></div>' + timerView();
+  h += '<div class="sec">Today <span class="n">' + L.filter((l) => l.pomo).length + (L.filter((l) => l.pomo).length === 1 ? " pomo · " : " pomos · ") + dur(L.reduce((a, l) => a + (l.min || 0), 0)) + '</span><button data-a="recAdd">+ Add record</button></div>' +
+    (L.length ? '<div class="card list">' + L.map(recRow).join("") + "</div>" : '<p class="hint">Nothing recorded yet today.</p>');
+  return h + savedTimers();
+}
+function setFull(on) {
+  if (document.body.classList.contains("zen") === on) return;
+  document.body.classList.toggle("zen", on);
+  if (on) pushLayer("zen", () => document.body.classList.remove("zen")); else dropLayer("zen");
+}
 // ---------- shell ----------
 function drawTop() {
   const g = game(), o = O(), d = loc(Date.now(), o);
   const hr = d.getUTCHours(), pk = d.getUTCDate() % 3, pick = (a) => a[pk];
   const greet = hr < 5 ? pick(["🌙 Up late", "🌙 Night owl hours", "🌙 Still going"]) : hr < 12 ? pick(["☀️ Good morning", "☀️ Fresh start", "☀️ Morning"]) : hr < 17 ? pick(["🌤️ Good afternoon", "🌤️ Afternoon push", "🌤️ Keep it rolling"]) : hr < 21 ? pick(["🌇 Good evening", "🌇 Winding down", "🌇 Evening"]) : pick(["🌙 Good night", "🌙 Almost done for today", "🌙 Rest soon"]);
   const title = ui.tab === "today" ? WD[d.getUTCDay()] + " " + d.getUTCDate() + " " + MO[d.getUTCMonth()] : TABS.find((t) => t[0] === ui.tab)[1];
-  const tmr = running() && ui.tab !== "focus" ? '<button class="hdt" id="hdt" data-a="tab" data-v="focus" aria-label="Go to the running timer">⏱ ' + foShown() + "</button>" : "";
+  const tmr = timer().status !== "idle" && ui.tab !== "focus" ? '<button class="hdt" id="hdt" data-a="foGo" aria-label="Go to the running timer">⏱ ' + foShown() + "</button>" : "";
   $("#top").innerHTML = '<div class="grow"><h1>' + title + '</h1><div class="sub">' + (tmr || greet + " · " + TITLES[Math.min(g.L, TITLES.length) - 1]) + "</div></div>" +
     '<span class="pill fire" title="Day streak. ❄ are streak freezes that cover a missed day."><span class="flame">🔥</span> ' + g.streak + (g.freezes ? " · ❄" + g.freezes : "") + "</span>" +
     '<div class="lvl" title="' + g.xp + ' XP in total"><b>Lv ' + g.L + "<span>" + g.cur + "/" + g.need + '</span></b><div class="bar"><i style="width:' + Math.round((100 * g.cur) / g.need) + '%"></i></div></div>' +
@@ -1578,7 +1794,7 @@ function listDrop(it) {
 }
 function edBody() {
   const it = ed.it, t = today(), ev = it.kind === "event", wk = ed.rs === "w" || (ed.rs === "c" && ed.cu === "w");
-  return (!ev && !ed.isNew ? '<button class="btn soft" style="width:100%;margin-bottom:10px" data-a="edNow">▶ Work on this now (timer)</button>' : "") + '<input class="in title" data-f="title" list="names" autocomplete="off" placeholder="' + (ev ? "What’s happening?" : "What needs doing?") + '" value="' + esc(it.title) + '"' + (ed.isNew ? " autofocus" : "") + ">" +
+  return (!ev && !ed.isNew ? '<div class="r2" style="margin-bottom:10px"><button class="btn soft" data-a="edFocus" data-v="pomo">▶ Pomodoro</button><button class="btn soft" data-a="edFocus" data-v="sw">▶ Stopwatch</button></div>' : "") + '<input class="in title" data-f="title" list="names" autocomplete="off" placeholder="' + (ev ? "What’s happening?" : "What needs doing?") + '" value="' + esc(it.title) + '"' + (ed.isNew ? " autofocus" : "") + ">" +
     '<div style="margin-top:10px">' + iconPicker(it.icon, edSugHtml(), "edIcon", "edIconAi", "edIconMore", ed.icMore, "edSug") + "</div>" +
     (ev ? "" : '<div class="f"><input class="in" data-f="step" placeholder="Tiniest first step (optional), e.g. “open the doc”" value="' + esc(it.step || "") + '" aria-label="First tiny step"></div>') +
     '<div class="f chips">' + chipBtn("edKind", "task", "Task", !ev) + chipBtn("edKind", "event", "Event", ev) + "</div>" +
@@ -1611,7 +1827,7 @@ function edBody() {
       '<div class="sub"><input class="in" type="text" id="subNew" data-f="subNew" placeholder="Add a step, then press Enter" aria-label="New subtask"><button class="btn soft sm" data-a="subAdd">Add</button></div>' +
       '<button class="btn ghost sm" data-a="edAi">✨ Suggest steps</button><div class="msg" id="edAiMsg"></div></div>') +
     (!ev && (it.left || it.spent) ? '<div class="f"><label>Where I left off</label><input class="in" data-f="left" value="' + esc(it.left || "") + '" aria-label="Where I left off">' + "</div>" : "") +
-    (!ev && !ed.isNew ? '<div class="f"><label>Add time I focused</label><div class="chips">' + [15, 30, 60].map((n) => '<button class="chip" data-a="edTime" data-v="' + n + '">+' + n + " min</button>").join("") + '</div><div class="r2 bin"><input class="in" id="edTimeN" inputmode="numeric" placeholder="Other, in minutes" aria-label="Minutes focused"><button class="btn sm" data-a="edTime" data-v="c">Add</button></div><p class="hint" style="margin-top:6px">For work you did without the timer, including after the task is ticked off. It counts toward your focus minutes, XP and guess vs. tracked.' + (it.spent ? " Tracked so far: " + dur(it.spent / 60) + "." : "") + "</p></div>" : "") +
+    (!ev && !ed.isNew ? focusLine(it) : "") +
     '<div class="f"><label>Notes</label><textarea class="in" data-f="notes" aria-label="Notes">' + esc(it.notes || "") + "</textarea></div>" +
     '<div class="f r2"><button class="btn" data-a="closeSheet">Save</button>' + (ed.isNew ? '<button class="btn ghost" data-a="cancelSheet">Cancel</button>' : '<button class="btn danger" data-a="delItem">Delete</button>') + "</div>" + (ed.isNew ? "" : '<div class="f"><button class="btn ghost sm" data-a="edDup">Duplicate</button></div>') +
     (ed.isNew ? "" : '<div class="links"><button class="link" data-a="cancelSheet">Discard my changes</button></div>');
@@ -1907,44 +2123,35 @@ function stLogBody() {
     return '<div class="hrow"><div class="rt"><div class="ti">' + esc(l.title) + '</div><div class="me">' + (r ? esc(r.title || r.name) + " · " : "") + fmtTime(l.at, o) + " · +" + (l.xp || 0) + ' XP</div></div><button class="x" data-a="stLogDel" data-id="' + l.id + '" aria-label="Delete this step">×</button></div>';
   }).join("") + "</div>";
 }
-function foLogBody() {
-  const o = O(), now = Date.now(), L = logs().filter((l) => l.k === "focus").sort((a, b) => b.at - a.at);
-  if (!L.length) return '<div class="empty">No sessions yet. Start a timer on the Now tab and it will be logged here.</div>';
-  let h = '<p class="hint">' + L.length + " sessions, " + dur(L.reduce((a, l) => a + (l.min || 0), 0)) + " in total.</p>", day = "";
-  for (const l of L.slice(0, 300)) {
-    const k = dayKey(l.at, o);
-    if (k !== day) {
-      const same = L.filter((x) => dayKey(x.at, o) === k);
-      h += (day ? "</div>" : "") + '<div class="sec">' + fmtDay(l.at, o, now) + ' <span class="n">' + same.length + (same.length === 1 ? " session · " : " sessions · ") + dur(same.reduce((a, x) => a + (x.min || 0), 0)) + '</span></div><div class="card list">';
-      day = k;
-    }
-    h += '<div class="hrow"><div class="rt"><div class="ti">' + esc(focusName(l)) + '</div><div class="me">' + fmtTime(l.at - (l.min || 0) * MIN, o) + " to " + fmtTime(l.at, o) + " · +" + (l.xp || 0) + ' XP</div></div><b>' + (l.min || 0) + ' min</b><button class="x" data-a="foLogDel" data-id="' + l.id + '" aria-label="Delete this session">×</button></div>';
-  }
-  return h + "</div>" + (L.length > 300 ? '<p class="hint" style="margin-top:8px">Showing the latest 300.</p>' : "");
-}
-const vz = { range: "week", kind: "all", tag: "" };
+const vz = { range: "week", kind: "all", tag: "", back: 0 };
 function foVizBody() {
   const o = O(), t = today(), now = Date.now(), all = logs().filter((l) => l.k === "focus");
   const tags = [...new Set(all.flatMap(focusTags))].sort();
   if (vz.tag && !tags.includes(vz.tag)) vz.tag = "";
-  let from, n, idx, lab, name;
-  if (vz.range === "today") { from = startToday(); n = 24; idx = (l) => loc(l.at, o).getUTCHours(); lab = (i) => (i % 6 === 0 ? (i % 12 || 12) + (i < 12 ? "am" : "pm") : ""); name = (i) => (i % 12 || 12) + (i < 12 ? " am" : " pm") + " to " + ((i + 1) % 12 || 12) + ((i + 1) % 24 < 12 ? " am" : " pm"); }
-  else if (vz.range === "week") { from = keyTs(addDays(t, -new Date(t + "T00:00:00Z").getUTCDay()), o); n = 7; idx = (l) => Math.floor((l.at - from) / DAY); lab = (i) => WD[i]; name = (i) => fmtDay(from + i * DAY, o, now); }
-  else { const [y, m] = t.split("-").map(Number); from = keyTs(t.slice(0, 8) + "01", o); n = new Date(Date.UTC(y, m, 0)).getUTCDate(); idx = (l) => +dayKey(l.at, o).slice(8) - 1; lab = (i) => (i % 7 === 0 ? String(i + 1) : ""); name = (i) => i + 1 + " " + MO[m - 1]; }
-  const to = vz.range === "today" ? from + DAY : vz.range === "week" ? from + 7 * DAY : from + n * DAY;
+  let from, to, n, idx, lab, name, title;
+  const back = vz.back;
+  if (vz.range === "today") { const k = addDays(t, -back); from = keyTs(k, o); to = from + DAY; n = 24; title = fmtDay(from, o, now); idx = (l) => loc(l.at, o).getUTCHours(); lab = (i) => (i % 6 === 0 ? (i % 12 || 12) + (i < 12 ? "am" : "pm") : ""); name = (i) => (i % 12 || 12) + (i < 12 ? " am" : " pm") + " to " + ((i + 1) % 12 || 12) + ((i + 1) % 24 < 12 ? " am" : " pm"); }
+  else if (vz.range === "week") { const k = addDays(t, -new Date(t + "T00:00:00Z").getUTCDay() - 7 * back); from = keyTs(k, o); to = from + 7 * DAY; n = 7; title = shortDay(k) + " to " + shortDay(addDays(k, 6)); idx = (l) => Math.floor((l.at - from) / DAY); lab = (i) => WD[i]; name = (i) => fmtDay(from + i * DAY, o, now); }
+  else if (vz.range === "month") { const [y, m] = t.split("-").map(Number), first = new Date(Date.UTC(y, m - 1 - back, 1)), k = first.toISOString().slice(0, 10), mi = first.getUTCMonth(); n = new Date(Date.UTC(first.getUTCFullYear(), mi + 1, 0)).getUTCDate(); from = keyTs(k, o); to = from + n * DAY; title = MO[mi] + " " + first.getUTCFullYear(); idx = (l) => +dayKey(l.at, o).slice(8) - 1; lab = (i) => (i % 7 === 0 ? String(i + 1) : ""); name = (i) => i + 1 + " " + MO[mi]; }
+  else { const y = +t.slice(0, 4) - back; from = keyTs(y + "-01-01", o); to = keyTs(y + 1 + "-01-01", o); n = 12; title = String(y); idx = (l) => +dayKey(l.at, o).slice(5, 7) - 1; lab = (i) => MO[i][0]; name = (i) => MO[i] + " " + y; }
   const L = all.filter((l) => l.at >= from && l.at < to).filter((l) => { const r = db.recs[l.ref]; return (vz.kind === "all" || (vz.kind === "task" ? r && r.type === "item" : r && r.type === "habit")) && (!vz.tag || focusTags(l).includes(vz.tag)); });
-  const bins = Array.from({ length: n }, () => ({ min: 0, c: 0 })), by = {}, byTag = {};
+  const bins = Array.from({ length: n }, () => ({ min: 0, c: 0 })), by = {}, byTag = {}, byList = {};
   let total = 0;
   for (const l of L) {
     const b = bins[Math.min(n - 1, Math.max(0, idx(l)))], m = l.min || 0, nm = focusName(l);
     b.min += m; b.c++; total += m; by[nm] = (by[nm] || 0) + m;
     for (const g of focusTags(l)) byTag[g] = (byTag[g] || 0) + m;
+    const r = db.recs[l.ref];
+    if (r && r.type === "item") { const ln = listOf(r) ? listOf(r).name : "Inbox"; byList[ln] = (byList[ln] || 0) + m; }
   }
   const chip = (a, v, l, on) => '<button class="chip" data-a="' + a + '" data-v="' + esc(v) + '" aria-pressed="' + on + '">' + esc(l) + "</button>";
-  let h = '<div class="chips">' + [["today", "Today"], ["week", "This week"], ["month", "This month"]].map(([v, l]) => chip("vzRange", v, l, vz.range === v)).join("") + "</div>" +
+  const sum = (a) => a.reduce((x, l) => x + (l.min || 0), 0), now_ = all.filter((l) => dayKey(l.at, o) === t);
+  let h = '<div class="ftiles">' + [[now_.filter((l) => l.pomo).length, "Pomos today"], [dur(sum(now_)), "Focus today"], [all.filter((l) => l.pomo).length, "Pomos in total"], [dur(sum(all)), "Focus in total"]].map(([v, l]) => '<div class="card"><b>' + v + "</b><span>" + l + "</span></div>").join("") + "</div>" +
+    '<div class="chips">' + [["today", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]].map(([v, l]) => chip("vzRange", v, l, vz.range === v)).join("") + "</div>" +
+    '<div class="vznav"><button class="chip" data-a="vzBack" data-v="1" aria-label="Earlier">‹</button><b>' + esc(title) + '</b><button class="chip" data-a="vzBack" data-v="-1" aria-label="Later"' + (back ? "" : " disabled") + ">›</button></div>" +
     '<div class="chips" style="margin-top:8px">' + [["all", "Everything"], ["task", "Tasks"], ["habit", "Habits"]].map(([v, l]) => chip("vzKind", v, l, vz.kind === v)).join("") + "</div>" +
     (tags.length ? '<div class="chips scroll" style="margin-top:8px">' + chip("vzTag", "", "All tags", !vz.tag) + tags.map((g) => chip("vzTag", g, "#" + g, vz.tag === g)).join("") + "</div>" : "");
-  const active = bins.filter((b) => b.min).length, unit = vz.range === "today" ? "hour" : "day";
+  const active = bins.filter((b) => b.min).length, unit = vz.range === "today" ? "hour" : vz.range === "year" ? "month" : "day";
   h += '<div class="vzhero"><b>' + dur(total) + "</b><span>" + L.length + (L.length === 1 ? " session" : " sessions") + (active > 1 ? " · about " + dur(total / active) + " per active " + unit : "") + "</span></div>";
   // One series, so one colour. Thin bars with rounded tops on a baseline; the tallest bar carries the only value label.
   const W = 320, H = 150, padL = 4, padB = 18, padT = 16, max = Math.max(...bins.map((b) => b.min), 1), slot = (W - padL * 2) / n, bw = Math.max(2, Math.min(26, slot - 2)), top = bins.findIndex((b) => b.min === max && b.min > 0);
@@ -1962,7 +2169,7 @@ function foVizBody() {
     const rows = Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, 8), mx = rows.length ? rows[0][1] : 1;
     return rows.length ? '<div class="sec">' + title + '</div><div class="card vz">' + rows.map(([k, v]) => '<div class="vrow"><span>' + esc(k) + '</span><i><b style="width:' + Math.max(2, Math.round((100 * v) / mx)) + '%"></b></i><em>' + dur(v) + "</em></div>").join("") + "</div>" : "";
   };
-  return h + table("By task or habit", by) + table("By tag", Object.fromEntries(Object.entries(byTag).map(([k, v]) => ["#" + k, v])));
+  return h + table("By task or habit", by) + table("By list", byList) + table("By tag", Object.fromEntries(Object.entries(byTag).map(([k, v]) => ["#" + k, v]))) + guessHtml();
 }
 function importFoothold(d) {
   if (!d || !Array.isArray(d.tasks) || !d.settings) throw new Error("not a backup");
@@ -2138,7 +2345,6 @@ const A = {
     else { if (Object.keys(r).filter((k) => k >= addDays(t, -6) && k <= t).length >= 2) return toast("Two rest days a week is the limit."); r[t] = 1; }
     put({ ...set(), rest: r }); render(); toast(r[t] ? "Rest day set. Your streak is safe." : "Rest day cancelled.");
   },
-  edNow() { const id = ed.it.id; A.closeSheet(); setNow(id, ""); setTab("focus", "fwd"); },
   lineDay(el) { ui.lday = el.dataset.v; render(); },
   edColor(el) { readForm(); ed.it.color = el.dataset.v || el.value; setBody(edBody()); },
   edColorOff() { readForm(); delete ed.it.color; setBody(edBody()); },
@@ -2191,7 +2397,7 @@ const A = {
     put(newItem(fields)); inp.value = ""; $("#qap").textContent = "";
     beep([660]); done(); $("#qa").focus();
   },
-  pick() { if (pickNow()) setTab("focus", "fwd"); },
+  pick() { if (pickNow()) { ui.fv = "step"; setTab("focus", "fwd"); } },
   questOpen(el) { const p = quest().picks[+el.dataset.i], r = p && db.recs[p.ref]; if (!r || r.del) return; if (p.t === "habit") { tickHabit(r.id, 1, el); done(); } else editItem(r.id); },
   questShuffle() {
     const q = quest(), was = JSON.stringify(q.picks);
@@ -2339,25 +2545,6 @@ const A = {
     if (v === 1) { beep([700], 0.05); if (navigator.vibrate) navigator.vibrate(10); }
     render();
   },
-  foStart(el) { foStart(el.dataset.v === "sw" ? "sw" : +el.dataset.v, !!el.dataset.s); render(); },
-  foPick() {
-    const many = items().filter((i) => i.kind === "task" && !i.done).length + habits().length > 6;
-    openSheet("What is this timer for?", (many ? '<input class="in" id="fpQ" type="search" autocomplete="off" placeholder="Search tasks and habits" aria-label="Search tasks and habits" style="margin-bottom:10px">' : "") + '<div class="fplist" id="fpList">' + fpList("") + "</div>", null, "Close");
-  },
-  foPickSet(el) { ui.foRef = el.dataset.id; closeSheet(true); },
-  foCustom() {
-    const n = Math.floor(+$("#foCustom").value);
-    if (!(n >= 1 && n <= 600)) return toast("Type a length between 1 and 600 minutes.");
-    $("#foCustom").value = ""; foStart(n); render();
-  },
-  foPause() {
-    if (fo.sw) { if (fo.start) { fo.acc = swElapsed(); fo.start = 0; wakeOff(); } else { fo.start = Date.now(); wakeOn(); } }
-    else if (fo.end) { fo.left = fo.end - Date.now(); fo.end = 0; wakeOff(); } else { fo.end = Date.now() + fo.left; fo.left = 0; wakeOn(); }
-    saveFo(); render();
-  },
-  foStop: () => foFinish(true),
-  foReset() { fo = null; saveFo(); wakeOff(); document.title = "Onward"; toast("Timer reset. Nothing was logged."); render(); },
-  foClear() { fo = null; saveFo(); render(); },
   nwPick() { pickNow(); render(); },
   nwAnother() { pickNow(); render(); },
   nwSet(el) { np.skip = []; setNow(el.dataset.id, ""); render(); },
@@ -2373,10 +2560,9 @@ const A = {
     if (i >= 0) { subs[i].d = 1; text = subs[i].t; } else if (it.step) { subs.push({ id: uid(), t: it.step, d: 1 }); text = it.step; } else return;
     put({ ...it, subs, step: i < 0 ? "" : it.step });
     put({ id: "l" + uid(), type: "log", k: "step", ref: it.id, title: text, at: Date.now(), xp: 2 });
-    if (fo && fo.ended) { fo = null; saveFo(); }
     celebrate(2, el, before, false); done();
   },
-  nwFinish(el) { const id = nw.id; if (running()) foFinish(true, true); toggleTask(id, el); nw = { id: "", why: "" }; saveNw(); np.skip = []; done(); },
+  nwFinish(el) { const id = nw.id; toggleTask(id, el); nw = { id: "", why: "" }; saveNw(); np.skip = []; done(); },
   nwShrink() { openShrink("What is a smaller first piece of this?"); render(); const e = $("#nwShrink"); if (e) e.focus(); },
   nwShrinkGo() {
     const v = $("#nwShrink").value.trim(), it = nowTask(); if (!v || !it) return;
@@ -2395,8 +2581,8 @@ const A = {
   nwPark() { np.panel = "park"; render(); const e = $("#nwPark"); if (e) e.focus(); },
   nwParkGo() {
     const it = nowTask(), v = $("#nwPark").value.trim(); if (!it) return;
-    if (running()) foFinish(true, true);
-    put({ ...db.recs[it.id], left: v }); np.skip = [it.id]; np.panel = ""; nw = { id: "", why: "" }; saveNw(); fo = null; saveFo();
+    if (timer().ref === it.id) foEnd(true);
+    put({ ...db.recs[it.id], left: v }); np.skip = [it.id]; np.panel = ""; nw = { id: "", why: "" }; saveNw();
     toast("Parked: " + it.title + ". It will be here when you come back."); render();
   },
   nwStuck() { np.panel = "stuck"; np.stuck = ""; render(); },
@@ -2476,10 +2662,8 @@ const A = {
   },
   stLog() { openSheet("Steps today", stLogBody(), null, "Close"); },
   stLogDel(el) { del(el.dataset.id); setBody(stLogBody()); render(); },
-  foLog() { openSheet("Focus sessions", foLogBody(), null, "Close"); },
-  foLogDel(el) { del(el.dataset.id); setBody(foLogBody()); },
-  foViz() { openSheet("Minutes focused", foVizBody(), null, "Close"); },
-  vzRange(el) { vz.range = el.dataset.v; setBody(foVizBody()); },
+  vzRange(el) { vz.range = el.dataset.v; vz.back = 0; setBody(foVizBody()); },
+  vzBack(el) { vz.back = Math.max(0, vz.back + +el.dataset.v); setBody(foVizBody()); },
   vzKind(el) { vz.kind = el.dataset.v; setBody(foVizBody()); },
   vzTag(el) { vz.tag = el.dataset.v; setBody(foVizBody()); },
   xpReset(el) {
@@ -2566,7 +2750,7 @@ const A = {
   shSmall(el) {
     const it = db.recs[el.dataset.id];
     put({ ...it, shelf: 0, at: startToday(), allDay: true, askAt: Date.now() }); shelfAnswered();
-    np.skip = []; setNow(it.id, "");
+    np.skip = []; setNow(it.id, ""); ui.fv = "step";
     // With no steps yet, Now already asks for a first tiny step; otherwise open "make it smaller".
     if ((it.subs || []).length || it.step) openShrink("What is a smaller first piece of this?");
     setTab("focus", "fwd");
@@ -2613,7 +2797,7 @@ const A = {
     if (!el.dataset.armed) { el.dataset.armed = "1"; el.textContent = "Tap again to erase everything, on every synced device"; return; }
     for (const r of Object.values(db.recs)) if (!r.del && r.id !== "settings") del(r.id);
     put({ ...DEF, tap: { label: "", value: 0 } }); applyTheme();
-    fo = null; saveFo(); nw = { id: "", why: "" }; saveNw(); closeSheet(true); toast("Everything was erased.");
+    nw = { id: "", why: "" }; saveNw(); noise(""); closeSheet(true); toast("Everything was erased.");
   },
   async test(el) {
     if (!key) return sMsg("mTest", "Connect sync first.", "bad");
@@ -2697,6 +2881,54 @@ const C = {
   },
 };
 
+// ---------- focus timer buttons ----------
+Object.assign(A, {
+  fView(el) { ui.fv = el.dataset.v; setFull(false); render(); },
+  foGo() { ui.fv = "timer"; if (ui.tab === "focus") render(); else setTab("focus", "fwd"); },
+  foMode(el) { ui.fm = el.dataset.v; render(); },
+  foLen(el) { const c = fcfg(); put({ ...set(), focus: { ...c, pomo: Math.min(600, Math.max(1, c.pomo + +el.dataset.v)) } }); render(); },
+  foGoStart() { const mode = ui.fm || timer().mode; foStart(0, false, mode); render(); },
+  foStarter() { foStart(2, true); render(); },
+  stepFocus(el) { foStart(0, false, el.dataset.v); render(); },
+  foPause() { const s = timer(); saveT_(s.status === "run" ? T.pause(s, Date.now()) : T.resume(s, Date.now())); afterTimer(); render(); },
+  foAdjust(el) { saveT_(T.adjust(timer(), +el.dataset.v, Date.now())); render(); },
+  foFinish() { setFull(false); foEnd(false); render(); openReview(); },
+  foDiscard() {
+    const s = timer();
+    if (ui.armDiscard !== s.sid) { ui.armDiscard = s.sid; return render(); }
+    ui.armDiscard = ""; saveT_(T.idle(s)); afterTimer(); toast("Discarded. Nothing was recorded."); render();
+  },
+  foBreak() { saveT_(T.startBreak(timer(), Date.now())); afterTimer(); render(); },
+  foSkip() { saveT_(T.idle(timer())); afterTimer(); render(); },
+  foPick() { const s = timer(); ui.foPickRef = s.status === "idle" ? (ui.foRef != null ? ui.foRef : s.ref) : s.ref;
+    openSheet("What are you focusing on?", '<input class="in" id="fpQ" type="search" autocomplete="off" placeholder="Search tasks and habits" aria-label="Search tasks and habits" style="margin-bottom:10px"><div class="fplist" id="fpList">' + fpList("") + "</div>", null, "Close"); },
+  foPickSet(el) { const s = timer(), id = el.dataset.id; if (s.status === "idle") ui.foRef = id; else saveT_({ ...s, ref: id }); closeSheet(true); },
+  foFull() { setFull(!document.body.classList.contains("zen")); },
+  foSet() { openSheet("Focus settings", focusSetBody(), null, "Done"); },
+  foViz() { vz.back = 0; openSheet("Focus statistics", foVizBody(), null, "Close"); },
+  foLog() { openRecords(undefined); },
+  recAdd() { if ($("#sheet").hidden) ui.recRef = undefined; else closeSheet(true); openRecord(null); },
+  recEdit(el) { const l = db.recs[el.dataset.id]; if (!$("#sheet").hidden) closeSheet(true); openRecord(l); },
+  recStep(el) { const i = $("#recMin"); i.value = Math.min(1440, Math.max(1, (Math.round(+i.value) || 0) + +el.dataset.v)); },
+  recDel() { const l = db.recs[rf.l.id]; rf = null; closeSheet(true); deleteRecord(l); toast("Record deleted.", () => { put({ ...l, del: 0 }); applySpent(l.ref, l.min * 60, l.at); }); render(); },
+  recTick() { const id = $("#recRef").value; closeSheet(); if (db.recs[id] && !db.recs[id].done) toggleTask(id, null); done(); },
+  recBreak() { closeSheet(); saveT_(T.startBreak(timer(), Date.now())); ui.fv = "timer"; afterTimer(); render(); },
+  edRecords() { const id = ed.it.id; closeSheet(); openRecords(id); },
+  edFocus(el) { const id = ed.it.id, mode = el.dataset.v; closeSheet(); ui.fv = "timer"; ui.foRef = id; foStart(0, false, mode); setTab("focus", "fwd"); render(); },
+  ftNew() { openFt(null); },
+  ftEdit(el) { openFt(db.recs[el.dataset.id]); },
+  ftDel() { const id = ft.id; ft = null; closeSheet(true); del(id); done(); },
+  ftGo(el) { const t = db.recs[el.dataset.id]; ui.foRef = t.ref; foStart(t.min, false, t.mode); $("#main").scrollTop = 0; render(); },
+});
+Object.assign(C, {
+  foLenSet(el) { const n = Math.round(+el.value); if (n >= 1 && n <= 600) put({ ...set(), focus: { ...fcfg(), pomo: n } }); render(); },
+  foCfg(el) {
+    const k = el.dataset.k, c = fcfg(), lim = { pomo: [1, 600], short: [0, 120], long: [1, 120], every: [1, 12] }[k];
+    const v = lim ? Math.min(lim[1], Math.max(lim[0], Math.round(+el.value) || 0)) : k === "noise" ? el.value : !!el.value;
+    put({ ...set(), focus: { ...c, [k]: v } }); if (lim) el.value = v; syncNoise(); wake(); render();
+  },
+});
+
 document.addEventListener("click", (e) => {
   if (e.target.id === "pkback") { e.preventDefault(); return closePick(); } // a click outside only closes the picker
   if (e.target.id === "sheet") return closeSheet();
@@ -2725,6 +2957,7 @@ document.addEventListener("input", (e) => {
   if (e.target.dataset && e.target.dataset.f === "tags") filterTagSug(e.target);
   if (hd && e.target.dataset && e.target.dataset.f === "tag") { const q = e.target.value.trim().replace(/^#/, "").toLowerCase(); for (const b of $$("#sheet .tagsug .chip")) b.hidden = !!(q && !b.dataset.v.toLowerCase().includes(q)); }
   if (e.target.id === "fpQ") $("#fpList").innerHTML = fpList(e.target.value.trim().toLowerCase());
+  if (e.target.id.startsWith("fnote-")) foNote(e.target.value);
   if (e.target.id === "hdName" && hd) { hd.name = e.target.value; $("#hdSug").innerHTML = sugHtml(); }
   if (ed && e.target.dataset.f === "title" && $("#edSug")) { ed.it.title = e.target.value; $("#edSug").innerHTML = edSugHtml(); }
 });
@@ -2738,10 +2971,9 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Enter" && el.id === "edRepTxt") { e.preventDefault(); A.edRepAi(); }
   else if (e.key === "Enter" && el.id === "nwNew") { e.preventDefault(); A.nwNew(); }
   else if (e.key === "Enter" && el.id === "edNewList") { e.preventDefault(); A.edListAdd(); }
-  else if (e.key === "Enter" && (el.id === "foCustom" || el.id === "nwGuessN")) {
+  else if (e.key === "Enter" && el.id === "nwGuessN") {
     e.preventDefault();
-    const k = el.id === "foCustom" ? "timers" : "guesses";
-    if (ui.pe === k) A.peAdd({ dataset: { k, i: el.id } }); else A[el.id === "foCustom" ? "foCustom" : "nwGuessC"]();
+    if (ui.pe === "guesses") A.peAdd({ dataset: { k: "guesses", i: el.id } }); else A.nwGuessC();
   }
   else if (e.key === "Enter" && ({ bwaIn: ["water", "custom"], bsIn: ["bodyQuick", "sleep"], bpIn: ["bodyQuick", "steps"], bwIn: ["bodyQuick", "weight"], bhVal: ["bodyAdd", ""] })[el.id]) {
     e.preventDefault(); const [f, v] = ({ bwaIn: ["water", "custom"], bsIn: ["bodyQuick", "sleep"], bpIn: ["bodyQuick", "steps"], bwIn: ["bodyQuick", "weight"], bhVal: ["bodyAdd", ""] })[el.id];
@@ -2987,17 +3219,19 @@ applyTheme();
 if (db.recs.settings && db.recs.settings.tzOff !== DEF.tzOff) put({ ...set(), tzOff: DEF.tzOff });
 render();
 window.addEventListener("pagehide", () => { if (saveT) flush(); });
-document.addEventListener("visibilitychange", () => { if (document.hidden) { if (saveT) flush(); } else { sync(); render(); if (ticking()) wakeOn(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { if (saveT) flush(); } else { sync(); render(); foTick(); wake(); } });
 window.addEventListener("online", sync);
 setInterval(() => { if (!document.hidden) sync(); }, 60000);
 setInterval(foTick, 500);
+migrateTimer();
+foTick();
 setInterval(checkAlarms, 10000);
 let lastDay = today();
 setInterval(() => {
   if (today() !== lastDay) { lastDay = today(); memo = null; render(); }
   const lab = $("#dayLab"); if (lab) { const dl = dayLeft(); lab.textContent = dl.label; $("#dayFill").style.width = dl.pct + "%"; }
 }, 30000);
-if (ticking()) wakeOn();
+wake();
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
   navigator.serviceWorker.addEventListener("message", (e) => {
@@ -3006,31 +3240,7 @@ if ("serviceWorker" in navigator) {
     if (d.open) sync().then(() => openFromLink(d.open, d.alarm));
   });
 }
-// Adds focus time by hand (work done without the timer, or after the task was ticked off).
-function addFocusTime(id, min) {
-  const it = db.recs[id]; if (!it || it.del) return null;
-  const t = Date.now(), prev = { ...it }, spent = (it.spent || 0) + min * 60, xp = Math.max(2, Math.round(min / 5) * 2);
-  put({ ...it, spent, u: t });
-  const l = put({ id: "l" + uid(), type: "log", k: "focus", ref: id, title: "Focused " + min + " min: " + it.title, at: t, xp, min });
-  let h = null, hp = null;
-  if (it.done && it.est) { // a finished task with a guess: keep its guess vs. tracked entry in step
-    const actual = Math.max(1, Math.round(spent / 60)), old = Object.values(db.recs).find((r) => r.type === "hist" && !r.del && r.title === it.title && r.est === it.est && Math.abs(r.at - it.done) < 60000);
-    if (old) { hp = { ...old }; h = put({ ...old, actual }); }
-    else if (spent >= 60) h = put({ id: "h" + uid(), type: "hist", title: it.title, est: it.est, actual, at: it.done });
-  }
-  return { xp, undo() { put(prev); del(l.id); if (h) { if (hp) put(hp); else del(h.id); } } };
-}
 Object.assign(A, {
-  edTime(el) {
-    if (!ed || ed.isNew) return;
-    const min = el.dataset.v === "c" ? Math.round(+String(($("#edTimeN") || {}).value || "").replace(/,/g, "")) : +el.dataset.v;
-    if (!(min >= 1 && min <= 1440)) return toast("Type the minutes you focused, from 1 to 1440.", null);
-    readForm();
-    const r = addFocusTime(ed.it.id, min); if (!r) return;
-    ed.it.spent = (ed.it.spent || 0) + min * 60;
-    setBody(edBody()); checkQuests(); render();
-    toast("Added " + dur(min) + ". +" + r.xp + " XP", () => { r.undo(); if (ed) { ed.it.spent = Math.max(0, (ed.it.spent || 0) - min * 60); setBody(edBody()); } render(); });
-  },
   water(el) {
     const t = today(), cur = bodyVal(t, "water") || 0;
     let n = el.dataset.v === "custom" ? parseNum(($("#bwaIn") || {}).value || "", "water") : +el.dataset.v;
