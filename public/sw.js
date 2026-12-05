@@ -1,6 +1,6 @@
 // Service worker: keeps the app opening offline and shows reminders that
 // arrive as push messages, including the Done / Snooze buttons on them.
-const CACHE = "onward-v31";
+const CACHE = "onward-v32";
 const SHELL = ["/", "/app.css", "/app.js", "/shared.js", "/timer.js", "/icons.js", "/manifest.json", "/icon-192.png"];
 
 self.addEventListener("install", (e) => {

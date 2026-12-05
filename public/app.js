@@ -2,7 +2,7 @@
 // Data lives in localStorage as small records and syncs to the Worker when a
 // sync key is set, so the app keeps working offline.
 import { MIN, DAY, WD, MO, uid, tz, loc, dayKey, keyTs, addDays, fmtTime, fmtDay, fmtWhen,
-  ord, cleanRep, occurrences, occFrom, repOver, repSkipped, step, repText, untilText, remText, fires, habitTimes, habitNeed, complete, taskLog, level } from "./shared.js";
+  ord, cleanRep, occurrences, occFrom, repOver, repSkipped, step, repText, untilText, remText, fires, habitTimes, habitNeed, complete, taskLog, level, dayView } from "./shared.js";
 
 import { ICON_GROUPS, EMO2KEY, iconKey, iconHtml, startDecorating } from "./icons.js";
 import * as T from "./timer.js";
@@ -614,7 +614,8 @@ function doneForToday(it) {
   return !!it.rep && it.at != null && it.at >= startToday() + DAY && taskDoneToday(it);
 }
 function row(it, opt = {}) {
-  const o = O(), now = Date.now(), at = opt.occ != null ? opt.occ : it.at, meta = [], L = listOf(it);
+  const o = O(), now = Date.now(), v = dayView(it, opt.occ != null ? opt.occ : it.at, o), at = v.at, meta = [], L = listOf(it);
+  it = v.it; // a day moved on the timeline shows its own time
   const ticked = !!opt.today3 && !it.done && doneForToday(it);
   const late = it.kind === "task" && !it.done && at != null && at < (it.allDay ? startToday() : now);
   const endAt = it.kind === "event" && !it.allDay && it.dur && at != null ? at + it.dur * MIN : null;
@@ -665,17 +666,49 @@ const byAt = (a, b) => (a.at == null) - (b.at == null) || a.at - b.at || (b.pri 
 
 // A day laid out by the clock: timed tasks and events as blocks sized by how long they take.
 const real = (it) => (it.kind === "event" ? it.dur || 60 : it.est || 0);
+const TLPX = 2; // pixels per minute: a block's top and bottom sit exactly on its start and end times
+// Started before today and, by its length, still going now: it is not carried over yet.
+function running(i) {
+  if (i.done || i.at == null) return false;
+  const v = dayView(i, i.at, O());
+  return !v.it.allDay && v.at < startToday() && v.at + real(v.it) * MIN > Date.now();
+}
+// What began on an earlier day and runs past midnight into day k, with the minutes spent before and after it.
+function carried(k, force) {
+  const o = O(), from = keyTs(k, o), out = [], map = dayMap(from - 10 * DAY, from);
+  for (const d in map) for (const x of map[d]) {
+    if (x.it.allDay || (x.it.done && !force)) continue;
+    const full = real(x.it), before = Math.round((from - x.occ) / MIN);
+    if (full > before) out.push({ x, m: 0, len: Math.max(15, Math.min(full - before, 1440)), full, before, from: dayKey(x.occ, o), cont: true });
+  }
+  const pk = addDays(k, -1);
+  for (const h0 of habits()) {
+    const ov = (h0.ov || {})[pk], m0 = ov && ov.m != null ? ov.m : toMin(h0.start), full = (ov && ov.len) || h0.dur || 0;
+    if (m0 == null || pk < dayKey(h0.created || 0, o) || m0 + full <= 1440) continue;
+    out.push({ hb: h0, m: 0, len: Math.max(15, m0 + full - 1440), full, before: 1440 - m0, from: pk, start: m0, cont: true });
+  }
+  return out;
+}
 function timeline(list, k, force) {
-  const o = O(), PX = 1.15, ev = [];
+  const o = O(), PX = TLPX, ev = [];
   for (const x of list) {
     if (x.it.allDay) continue;
-    const d = loc(x.occ, o), m = d.getUTCHours() * 60 + d.getUTCMinutes(), len = Math.max(52, Math.min(x.it.kind === "event" ? x.it.dur || 60 : x.it.est || 30, 1440 - m));
+    const d = loc(x.occ, o), m = d.getUTCHours() * 60 + d.getUTCMinutes(), len = Math.max(15, Math.min(x.it.kind === "event" ? x.it.dur || 60 : x.it.est || 30, 1440 - m));
     ev.push({ x, m, len });
   }
-  for (const hb of habits()) { // habits with a time slot sit on the timeline too, every day from the day they began
-    const m0 = toMin(hb.start);
-    if (m0 != null && k >= dayKey(hb.created || 0, o)) ev.push({ hb, m: m0, len: Math.max(52, Math.min(hb.dur || 30, 1440 - m0)) });
+  for (const h0 of habits()) { // habits with a time slot sit on the timeline too, every day from the day they began
+    const ov = (h0.ov || {})[k], m0 = ov && ov.m != null ? ov.m : toMin(h0.start);
+    if (m0 == null || k < dayKey(h0.created || 0, o)) continue;
+    const hb = ov ? { ...h0, start: minTo(m0), dur: ov.len || h0.dur, end: ov.len || h0.dur ? minTo(m0 + (ov.len || h0.dur)) : "" } : h0;
+    ev.push({ hb, m: m0, len: Math.max(15, Math.min(hb.dur || 30, 1440 - m0)) });
   }
+  for (const e of ev) { // the part up to midnight stays on this day; the rest shows on the next
+    e.start = e.m; e.full = e.hb ? e.hb.dur || 0 : real(e.x.it); e.over = e.m + e.full > 1440;
+  }
+  const over = carried(k, force), t0 = loc(Date.now(), o), mins = t0.getUTCHours() * 60 + t0.getUTCMinutes();
+  // Open at the morning, unless something from last night is still going.
+  const first = k === today() && over.some((e) => e.len > mins) ? 0 : ev.length ? Math.min(...ev.map((e) => e.m)) : 480;
+  ev.push(...over);
   if (!ev.length && !force) return "";
   ev.sort((a, b) => a.m - b.m);
   // Only blocks that actually overlap share columns; the rest keep the full width.
@@ -686,18 +719,24 @@ function timeline(list, k, force) {
   const nd = loc(Date.now(), o), nowM = k === today() ? nd.getUTCHours() * 60 + nd.getUTCMinutes() : -1;
   let lo = Math.floor(Math.min(...ev.map((e) => e.m)) / 60) * 60, hi = Math.max(lo + 120, Math.ceil(Math.max(...ev.map((e) => e.m + e.len)) / 60) * 60);
   if (force) { lo = 0; hi = Math.max(ev.length ? hi : 1440, 1440); }
-  let h = (force ? '<span id="tlTop" data-first="' + (ev.length ? Math.min(...ev.map((e) => e.m)) : 480) + '"></span>' : "") + '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
+  let h = (force ? '<span id="tlTop" data-first="' + first + '"></span>' : "") + '<div class="tl" data-lo="' + lo + '" data-k="' + k + '" style="height:' + Math.round((hi - lo) * PX) + 'px">';
   for (let m = lo; m <= hi; m += 60) h += '<span class="tlh" style="top:' + Math.round((m - lo) * PX) + 'px">' + ((m / 60) % 12 || 12) + (m / 60 < 12 || m / 60 === 24 ? " AM" : " PM") + "</span>";
+  // The drag handle sits where the block really ends, so the half that stops at midnight has none.
+  const grip = (e, id) => (e.over ? "" : '<i class="tlr" data-id="' + id + '"' + (e.cont ? ' data-k="' + e.from + '" data-before="' + e.before + '"' : "") + ' aria-hidden="true"></i>');
+  const clock = (min) => fmtT(minTo(min));
   for (const e of ev) {
+    const startMin = e.cont ? 1440 - e.before % 1440 : e.start;
+    const night = e.cont ? "until " + clock(e.m + e.len) + " · from " + (e.before > 1440 ? fmtDay(keyTs(e.from, o, 12), o, Date.now()) : clock(startMin)) : e.over ? clock(startMin) + " – " + clock(startMin + e.full) + " next day" : "";
+    const cls = (e.len * PX < 56 ? " short" : "") + (e.cont ? " cont" : "");
     if (e.hb) {
       const hb = e.hb, col = calColor(hb.color), fin = ((hb.done || {})[k] || 0) >= (hb.freq || 1);
-      h += '<div class="tlb habit' + (fin ? " done" : "") + '" data-a="habitEdit" data-id="' + hb.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 2) + "px;height:" + Math.max(56, Math.round(e.len * PX) - 4) + "px;left:calc(" + (100 * e.lane) / e.lanes + "% + 3px);width:calc(" + 100 / e.lanes + "% - 8px);--c:" + esc(col) + '">' +
-        (hb.icon ? '<span class="tlk ev">' + iconHtml(hb.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(hb.name) + "</b><span>" + esc(habitSlot(hb) || fmtT(hb.start)) + " · habit</span></div>" +
-        (k === today() ? '<button class="tick sm" style="--hc:' + esc(col) + ";--ik:" + inkOn(col) + '" data-a="habit" data-id="' + hb.id + '" aria-pressed="' + fin + '" aria-label="' + (fin ? "Undo " : "Check off ") + esc(hb.name) + '"></button>' : "") + '<i class="tlr" data-id="' + hb.id + '" aria-hidden="true"></i></div>';
+      h += '<div class="tlb habit' + cls + (fin ? " done" : "") + '" data-a="habitEdit" data-id="' + hb.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 1) + "px;height:" + (Math.round(e.len * PX) - 1) + "px;left:calc(" + (100 * e.lane) / e.lanes + "% + 3px);width:calc(" + 100 / e.lanes + "% - 8px);--c:" + esc(col) + '">' +
+        (hb.icon ? '<span class="tlk ev">' + iconHtml(hb.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(hb.name) + "</b><span>" + esc(night || habitSlot(hb) || fmtT(hb.start)) + " · habit</span></div>" +
+        (k === today() && !e.cont ? '<button class="tick sm" style="--hc:' + esc(col) + ";--ik:" + inkOn(col) + '" data-a="habit" data-id="' + hb.id + '" aria-pressed="' + fin + '" aria-label="' + (fin ? "Undo " : "Check off ") + esc(hb.name) + '"></button>' : "") + grip(e, hb.id) + '</div>';
       continue;
     }
     const it = e.x.it, col = taskCol(it), t = fmtTime(e.x.occ, o);
-    h += '<div class="tlb' + (it.done ? " done" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 2) + "px;height:" + Math.max(56, Math.round(e.len * PX) - 4) + "px;left:calc(" + (100 * e.lane) / e.lanes + "% + 3px);width:calc(" + 100 / e.lanes + "% - 8px);--c:" + esc(col) + '">' + (it.icon ? '<span class="tlk ev">' + iconHtml(it.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(it.title) + "</b><span>" + t + (real(it) ? " · " + dur(real(it)) : "") + "</span></div>" + (it.kind === "task" ? taskTick(it, "tick sm") : "") + '<i class="tlr" data-id="' + it.id + '" aria-hidden="true"></i></div>';
+    h += '<div class="tlb' + cls + (it.done ? " done" : "") + '" data-a="edit" data-id="' + it.id + '" role="button" tabindex="0" style="top:' + (Math.round((e.m - lo) * PX) + 1) + "px;height:" + (Math.round(e.len * PX) - 1) + "px;left:calc(" + (100 * e.lane) / e.lanes + "% + 3px);width:calc(" + 100 / e.lanes + "% - 8px);--c:" + esc(col) + '">' + (it.icon ? '<span class="tlk ev">' + iconHtml(it.icon, 1) + "</span>" : "") + '<div class="tlt"><b>' + esc(it.title) + "</b><span>" + (night || t + (real(it) ? " · " + dur(real(it)) : "")) + "</span></div>" + (it.kind === "task" ? taskTick(it, "tick sm") : "") + grip(e, it.id) + "</div>";
   }
   if (nowM >= lo && nowM <= hi) h += '<div class="tlnow" style="top:' + Math.round((nowM - lo) * PX) + 'px"></div>';
   return h + "</div>";
@@ -731,12 +770,14 @@ function planCard(c) {
 }
 function vToday() {
   const o = O(), t = today(), start = startToday(), end = start + DAY, its = items();
-  const late = its.filter((i) => i.kind === "task" && !i.done && i.at != null && i.at < start).sort(byAt);
+  const late = its.filter((i) => i.kind === "task" && !i.done && i.at != null && i.at < start && !running(i)).sort(byAt);
   const cur = [];
   for (const i of its) {
     if (i.done || i.at == null) continue;
-    if (i.kind === "event") for (const oc of occurrences(i, o, start, end)) cur.push({ it: i, occ: oc });
-    else if (i.at >= start && i.at < end) cur.push({ it: i, occ: i.at });
+    const add = (oc) => { const v = dayView(i, oc, o); cur.push({ it: v.it, occ: v.at }); };
+    if (i.kind === "event") for (const oc of occurrences(i, o, start, end)) add(oc);
+    else if (i.at >= start && i.at < end) add(i.at);
+    if (running(i) && !cur.some((x) => x.it.id === i.id)) add(i.at);
   }
   cur.sort((a, b) => (a.it.tord ?? 1e9) - (b.it.tord ?? 1e9) || b.it.allDay - a.it.allDay || a.occ - b.occ);
   const hs = habits(), hd = hs.filter((h) => habitDone(h, t)).length;
@@ -752,7 +793,7 @@ function vToday() {
   if (isRest) h += '<div class="card restc"><b>Rest day</b><span>Your streak is safe today. Do something small only if you want to.</span><button class="link" data-a="rest">Undo</button></div>';
   h += recapCard();
   h += planCard([...late, ...cur.filter((x) => x.it.kind === "task").map((x) => x.it)].filter((i, n, a) => a.indexOf(i) === n && i.plan !== t));
-  if (planned.length) h += '<div class="sec">Your 3 <span class="n">' + planned.filter(doneForToday).length + "/" + planned.length + '</span><button data-a="tab" data-v="line">Put on timeline</button></div><div class="card list">' + planned.sort((a, b) => doneForToday(a) - doneForToday(b) || byAt(a, b)).map((i) => row(i, { today3: true })).join("") + "</div>";
+  if (planned.length) h += '<div class="sec">Your 3 <span class="n">' + planned.filter(doneForToday).length + "/" + planned.length + '</span><button data-a="toLine">Put on timeline</button></div><div class="card list">' + planned.sort((a, b) => doneForToday(a) - doneForToday(b) || byAt(a, b)).map((i) => row(i, { today3: true })).join("") + "</div>";
   if (q.picks.length) {
     const st = q.picks.map(questState), n = st.filter((s) => s.ok).length;
     h += '<div class="card quests"><h3>🎯 Today’s quests <span>' + n + "/" + q.picks.length + ' · +15 XP each</span><button class="qshuf" data-a="questShuffle" aria-label="Swap the unfinished quests for different ones">↻</button></h3>' +
@@ -851,7 +892,10 @@ function vLine() {
     '<button class="ib" data-a="lineDay" data-v="' + dayKey(to + 12 * 3600000, o) + '" aria-label="Next day">›</button></div><div class="wkstrip">' + strip + "</div>";
   if (allDay.length) h += '<div class="sec">All day <span class="n">' + allDay.length + '</span></div><div class="card list">' + allDay.map((x) => row(x.it, { occ: x.occ, timeOnly: true, ghost: x.ghost })).join("") + "</div>";
   const tl = timeline(timed, k, true);
-  const tray = tasks.filter((x) => !x.it.done && x.it.allDay).map((x) => x.it).concat(k >= t ? items().filter((i) => i.kind === "task" && !i.done && i.at == null && !i.shelf).slice(0, 8) : []);
+  const onRail = new Set(timed.map((x) => x.it.id));
+  const mine = k === t ? items().filter((i) => i.kind === "task" && !i.done && !doneForToday(i) && (i.plan === t || (i.at != null && i.at < from)) && !running(i)) : [];
+  const tray = [...tasks.filter((x) => !x.it.done && x.it.allDay).map((x) => x.it), ...mine, ...(k >= t ? items().filter((i) => i.kind === "task" && !i.done && i.at == null && !i.shelf).slice(0, 8) : [])]
+    .filter((i, n, all_) => !onRail.has(i.id) && all_.findIndex((x) => x.id === i.id) === n);
   h += tray.length ? '<div class="sec">Drag onto the day <span class="n">' + tray.length + '</span></div><div class="tray">' + tray.map((i) => '<span class="trc" data-id="' + i.id + '" style="--hc:' + esc(taskCol(i)) + '">' + (i.icon ? iconHtml(i.icon, 1) : "") + esc(i.title) + "</span>").join("") + "</div>" : "";
   h += tl ? '<div class="sec">Schedule</div><div class="card tlc">' + tl + "</div>" : '<div class="card empty" style="margin-top:14px">' + "" + "</div>";
   return h;
@@ -861,7 +905,8 @@ function dayMap(from, to) {
   for (const it of items()) {
     if (it.at == null) continue;
     for (const occ of it.done ? (it.at >= from && it.at < to ? [it.at] : []) : occurrences(it, o, from, to)) {
-      (map[dayKey(occ, o)] = map[dayKey(occ, o)] || []).push({ it, occ, ghost: it.kind === "task" && occ !== it.at });
+      const v = dayView(it, occ, o);
+      (map[dayKey(occ, o)] = map[dayKey(occ, o)] || []).push({ it: v.it, occ: v.at, ghost: it.kind === "task" && occ !== it.at });
     }
   }
   for (const k in map) map[k].sort((a, b) => b.it.allDay - a.it.allDay || a.occ - b.occ);
@@ -1226,12 +1271,12 @@ function savedTimers() {
   const list = all("ftimer").sort((a, b) => (a.ord || 0) - (b.ord || 0));
   return '<div class="sec">My timers<button data-a="ftNew">+ Add</button></div>' + (list.length ? '<div class="card list">' + list.map((t) => {
     const r = db.recs[t.ref], total = focusLogs().filter((l) => (t.ref ? l.ref === t.ref : l.timer === t.id)).reduce((a, l) => a + (l.min || 0), 0);
-    return '<div class="hrow">' + (r && !r.del ? fpIcon(r) : '<span class="fpi none">⏱</span>') + '<div class="rt" data-a="ftEdit" data-id="' + t.id + '" role="button" tabindex="0"><div class="ti">' + esc(t.name) + '</div><div class="me">' + (t.mode === "sw" ? "Stopwatch" : "Pomodoro " + dur(t.min)) + (total ? " · " + dur(total) + " so far" : "") + '</div></div><button class="btn soft sm" data-a="ftGo" data-id="' + t.id + '" aria-label="Start ' + esc(t.name) + '">▶</button></div>';
+    return '<div class="hrow dh" data-a="ftEdit" data-id="' + t.id + '" role="button" tabindex="0">' + (r && !r.del ? fpIcon(r) : '<span class="fpi none">⏱</span>') + '<div class="rt"><div class="ti">' + esc(t.name) + '</div><div class="me">' + (t.mode === "sw" ? "Stopwatch" : "Pomodoro " + dur(t.min)) + (total ? " · " + dur(total) + " so far" : "") + '</div></div><button class="btn soft sm" data-a="ftGo" data-id="' + t.id + '" aria-label="Start ' + esc(t.name) + '">▶</button></div>';
   }).join("") + "</div>" : '<p class="hint">Save the things you focus on often, and start them with one tap.</p>');
 }
 function recRow(l) {
   const o = O();
-  return '<div class="hrow"><div class="rt" data-a="recEdit" data-id="' + l.id + '" role="button" tabindex="0"><div class="ti">' + esc(focusName(l)) + '</div><div class="me">' + fmtTime(recStart(l), o) + " to " + fmtTime(l.at, o) + (l.pomo ? " · pomo" : "") + (l.note ? " · " + esc(l.note) : "") + "</div></div><b>" + (l.min || 0) + ' min</b><span class="chev">›</span></div>';
+  return '<div class="hrow dh" data-a="recEdit" data-id="' + l.id + '" role="button" tabindex="0"><div class="rt"><div class="ti">' + esc(focusName(l)) + '</div><div class="me">' + fmtTime(recStart(l), o) + " to " + fmtTime(l.at, o) + (l.pomo ? " · pomo" : "") + (l.note ? " · " + esc(l.note) : "") + "</div></div><b>" + (l.min || 0) + ' min</b><span class="chev">›</span></div>';
 }
 function recordsBody() {
   const o = O(), now = Date.now(), L = focusLogs(ui.recRef);
@@ -1580,7 +1625,7 @@ function setTab(tab, dir) {
   else if (!hasLayer("tab")) pushLayer("tab", () => { ui.tab = "today"; render(); });
   if (ui.selecting) { ui.selecting = false; ui.selected = {}; dropLayer("select"); }
   ui.tab = tab; $("#main").scrollTop = 0; render(); $("#main").scrollTop = 0;
-  if (tab === "line") { const t = $("#tlTop"), rail = $(".tl"); if (t && rail) { const mn = $("#main"), first = Math.min(+t.dataset.first, 480); mn.scrollTop = rail.getBoundingClientRect().top - mn.getBoundingClientRect().top + first * 1.15 - 60; } }
+  if (tab === "line") { const t = $("#tlTop"), rail = $(".tl"); if (t && rail) { const mn = $("#main"), first = Math.min(+t.dataset.first, 480); mn.scrollTop = rail.getBoundingClientRect().top - mn.getBoundingClientRect().top + first * TLPX - 60; } }
   const m = $("#main");
   m.classList.remove("fwd", "back", "enter"); void m.offsetWidth; if (dir) m.classList.add(dir);
   m.classList.add("enter"); clearTimeout(enterT); enterT = setTimeout(() => m.classList.remove("enter"), 700);
@@ -1887,6 +1932,8 @@ function saveEd() {
     if (e.until && e.until >= dayKey(it.at, o)) rep.until = e.until;
     it.rep = rep;
   }
+  const was = db.recs[it.id], clock = (r) => (r.allDay || r.at == null ? "" : hhmm(r.at));
+  if (was && it.ov && (clock(was) !== clock(it) || was.est !== it.est || was.dur !== it.dur)) delete it.ov;
   put(it);
 }
 
@@ -1943,6 +1990,8 @@ function saveHabit() {
   h.dur = +h.dur || 0; if (!h.dur) delete h.dur;
   if (!h.tally) delete h.tally;
   delete h.isNew; delete h._durC; delete h._em; delete h._iconSet; delete h._ai;
+  const was = db.recs[h.id]; // a new everyday slot replaces any one-day changes
+  if (was && h.ov && (was.start !== h.start || was.end !== h.end || was.dur !== h.dur)) delete h.ov;
   put(h);
 }
 // Colours you picked yourself on tasks, habits and lists (not in the suggested palettes), kept as a palette of their own.
@@ -2099,7 +2148,7 @@ function reviewBody() {
   if (hist.length) { let e = 0, a = 0; for (const x of hist) { e += x.est; a += x.actual; }
     h += '<div class="sec">Guess vs. tracked</div><p>Across ' + hist.length + (hist.length === 1 ? " task" : " tasks") + " this week, things took <b>" + (a / e).toFixed(1) + "×</b> your guess (" + dur(e) + " guessed, " + dur(a) + " tracked).</p>"; }
   if (!rvBack) {
-    const late = items().filter((i) => i.kind === "task" && !i.done && i.at != null && i.at < startToday());
+    const late = items().filter((i) => i.kind === "task" && !i.done && i.at != null && i.at < startToday() && !running(i));
     if (late.length) h += '<div class="sec">Carried over</div><p>' + late.length + (late.length === 1 ? " task is" : " tasks are") + ' waiting from earlier days.</p><button class="btn ghost sm" style="margin-top:8px" data-a="rvLate">Move all to today</button>';
     const shelf = items().filter(onShelf).sort((a, b) => (a.shelfAt || 0) - (b.shelfAt || 0));
     h += '<div class="sec">Meaning to <span class="n">' + shelf.length + "</span></div>";
@@ -2346,6 +2395,7 @@ const A = {
     put({ ...set(), rest: r }); render(); toast(r[t] ? "Rest day set. Your streak is safe." : "Rest day cancelled.");
   },
   lineDay(el) { ui.lday = el.dataset.v; render(); },
+  toLine() { ui.lday = today(); setTab("line", "fwd"); $("#main").scrollTop = 0; },
   edColor(el) { readForm(); ed.it.color = el.dataset.v || el.value; setBody(edBody()); },
   edColorOff() { readForm(); delete ed.it.color; setBody(edBody()); },
   settings: () => openSettings(),
@@ -2414,7 +2464,7 @@ const A = {
   },
   lateToday() {
     const o = O(), now = Date.now(), t = today(), start = startToday();
-    for (const i of items()) if (i.kind === "task" && !i.done && i.at != null && i.at < start) {
+    for (const i of items()) if (i.kind === "task" && !i.done && i.at != null && i.at < start && !running(i)) {
       const d = loc(i.at, o), at = i.allDay ? start : keyTs(t, o, d.getUTCHours(), d.getUTCMinutes());
       put(at > now || i.allDay ? { ...i, at } : { ...i, at: start, allDay: true });
     }
@@ -2990,27 +3040,38 @@ document.addEventListener("keydown", (e) => {
 let drag = null;
 // Timeline: drag a block to move it, pull its bottom edge to change its length, or drag a chip from the tray onto the day.
 let tld = null, tlEnd = 0;
-const TLPX = 1.15, snap15 = (m) => Math.max(0, Math.min(1425, Math.round(m / 15) * 15));
+const snap15 = (m) => Math.max(0, Math.min(1425, Math.round(m / 15) * 15));
 function tlMinutes(rail, y) { const r = rail.getBoundingClientRect(); return snap15(+rail.dataset.lo + (y - r.top) / TLPX); }
+// Habits and repeats change for the day being looked at only. Old days are dropped after two months.
+function setDayOv(rec, k, change) {
+  const prev = { ...rec }, keep = addDays(today(), -60), ov = {};
+  for (const d in rec.ov || {}) if (d >= keep) ov[d] = rec.ov[d];
+  ov[k] = { ...ov[k], ...change };
+  put({ ...rec, ov });
+  return () => put(prev);
+}
+const dayOnly = (k) => " on " + fmtDay(keyTs(k, O(), 12), O(), Date.now()) + " only";
 function tlSetTime(id, k, min) {
   const it = db.recs[id], o = O();
-  if (it && it.type === "habit") {
-    const prev = { ...it }, len = it.dur || 0;
-    put({ ...it, start: minTo(min), ...(it.end && len ? { end: minTo(min + len) } : {}) });
-    return toast("Set for " + fmtT(minTo(min)), () => put(prev));
+  if (!it || (it.type !== "habit" && it.type !== "item")) return;
+  const h = Math.floor(min / 60), m = min % 60, said = "Set for " + fmtT(minTo(min));
+  if (it.type === "habit") return toast(said + dayOnly(k), setDayOv(it, k, { m: min }));
+  const from = keyTs(k, o);
+  if (it.rep) {
+    if (occurrences(it, o, from, from + DAY).length) return toast(said + dayOnly(k), setDayOv(it, k, { m: min }));
+    // The repeat was pushed to another day: bring this turn to the day it was dropped on, keeping its usual clock time.
+    const d = loc(it.at, o), at = it.allDay ? from : keyTs(k, o, d.getUTCHours(), d.getUTCMinutes());
+    const undo = () => put({ ...it });
+    setDayOv({ ...it, at }, k, { m: min });
+    return toast(said + dayOnly(k), undo);
   }
-  if (!it || it.type !== "item") return;
-  const base = it.at != null && it.rep ? dayKey(it.at, o) : it.at != null && !it.allDay ? dayKey(it.at, o) : it.at != null ? dayKey(it.at, o) : k, prev = { ...it };
-  put({ ...it, at: keyTs(base, o, Math.floor(min / 60), min % 60), allDay: false });
-  toast("Set for " + fmtTime(keyTs(base, o, Math.floor(min / 60), min % 60), o), () => put(prev));
+  const prev = { ...it };
+  put({ ...it, at: keyTs(k, o, h, m), allDay: false, shelf: 0 });
+  toast(said + " on " + fmtDay(keyTs(k, o, 12), o, Date.now()), () => put(prev));
 }
-function tlSetLen(id, len) {
+function tlSetLen(id, len, k) {
   const it = db.recs[id];
-  if (it && it.type === "habit") {
-    const prev = { ...it };
-    put({ ...it, dur: len, ...(toMin(it.start) != null && it.end ? { end: minTo(toMin(it.start) + len) } : {}) });
-    return toast("Length set to " + dur(len), () => put(prev));
-  }
+  if (it && (it.type === "habit" || (it.type === "item" && it.rep))) return toast("Length set to " + dur(len) + dayOnly(k), setDayOv(it, k, { len }));
   if (!it || it.type !== "item") return;
   const prev = { ...it };
   put(it.kind === "event" ? { ...it, dur: len } : { ...it, est: len });
@@ -3020,11 +3081,11 @@ function tlStart(e) {
   if (e.button > 0 || tld) return;
   const rz = e.target.closest(".tlr"), blk = e.target.closest(".tlb"), trc = e.target.closest(".trc");
   if (!rz && !blk && !trc) return;
-  if (e.target.closest(".tick")) return;
+  if (e.target.closest(".tick") || (!rz && blk && blk.classList.contains("cont"))) return;
   const rail = (blk || rz) ? e.target.closest(".tl") : $(".tl");
   if (!rail) return;
   const touch = e.pointerType === "touch";
-  tld = { mode: rz ? "size" : blk ? "move" : "tray", el: blk || trc, rail, id: (rz || blk || trc).dataset.id, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, sc0: $("#main").scrollTop, on: false, pid: e.pointerId, top0: blk ? parseFloat(blk.style.top) : 0, h0: blk ? parseFloat(blk.style.height) : 0, timer: 0 };
+  tld = { mode: rz ? "size" : blk ? "move" : "tray", el: blk || trc, rail, id: (rz || blk || trc).dataset.id, from: rz && rz.dataset.k, before: rz ? +rz.dataset.before || 0 : 0, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, sc0: $("#main").scrollTop, on: false, pid: e.pointerId, top0: blk ? parseFloat(blk.style.top) : 0, h0: blk ? parseFloat(blk.style.height) : 0, timer: 0 };
   if (tld.mode === "move") { const t1 = tld; t1.dupT = setTimeout(() => { if (tld === t1 && !t1.on) { tld = null; clearTimeout(t1.timer); t1.el.classList.remove("lift"); lpFired = true; buzz([20, 40, 20]); A.tlDup({ dataset: { id: t1.id } }); } }, 5000); }
   if (touch && tld.mode !== "size") { const t0 = tld; t0.timer = setTimeout(() => { if (tld === t0) { t0.armed = true; navigator.vibrate && buzz(15); t0.el.classList.add("lift"); } }, 320); } else tld.armed = true;
 }
@@ -3066,7 +3127,7 @@ function tlEndDrag(e, cancel) {
   if (cancel) return render();
   const k = t.rail.dataset.k;
   if (t.mode === "move") tlSetTime(t.id, k, snap15(+t.rail.dataset.lo + parseFloat(t.el.style.top) / TLPX));
-  else if (t.mode === "size") tlSetLen(t.id, Math.max(15, Math.round(parseFloat(t.el.style.height) / TLPX / 15) * 15));
+  else if (t.mode === "size") tlSetLen(t.id, t.before + Math.max(15, Math.round(parseFloat(t.el.style.height) / TLPX / 15) * 15), t.from || k);
   else if (t.over) tlSetTime(t.id, k, tlMinutes(t.rail, e.clientY));
   render();
 }

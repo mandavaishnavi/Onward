@@ -10,7 +10,7 @@
 // in the database, so there is nothing else to configure here.
 
 import { ICON_NAMES } from "../public/icons.js";
-import { cleanRep, fires, complete, taskLog, habitNeed, quietUntil, waterDue, fmtTime, tz, dayKey, keyTs, MIN, DAY, uid, fmtWhen } from "../public/shared.js";
+import { cleanRep, fires, complete, taskLog, habitNeed, quietUntil, waterDue, fmtTime, tz, dayKey, keyTs, MIN, DAY, uid, fmtWhen, dayView } from "../public/shared.js";
 
 const enc = new TextEncoder();
 const J = (b, s = 200) => new Response(JSON.stringify(b), {
@@ -318,7 +318,7 @@ async function tick(env) {
       const isHabit = rec.type === "habit", nagging = r.fired > 0, held = !nagging && r.fire - r.orig > 5 * MIN && !/:snz$/.test(r.rk);
       const msg = {
         title: (ch.includes("alarm") ? "⏰ " : "") + (isHabit ? rec.name : rec.title),
-        body: (held ? "Held during quiet hours (was due " + fmtTime(r.orig, o) + "). " : "") + (isHabit ? "Habit check-in. One tap counts." : (nagging ? "Still waiting on this one. " : "") + fmtWhen(rec, o, now) + (rec.step ? "\nFirst step: " + rec.step : "")),
+        body: (held ? "Held during quiet hours (was due " + fmtTime(r.orig, o) + "). " : "") + (isHabit ? "Habit check-in. One tap counts." : (nagging ? "Still waiting on this one. " : "") + fmtWhen(dayView(rec, rec.at, o).it.allDay ? rec : { at: dayView(rec, rec.at, o).at, allDay: false }, o, now) + (rec.step ? "\nFirst step: " + rec.step : "")),
         tag: r.rk,
       };
       let res;

@@ -143,6 +143,19 @@ export function untilText(rep) {
   return " until " + d + " " + MO[m - 1];
 }
 
+// ---------- one day of a repeat, changed on its own ----------
+// ov = { "YYYY-MM-DD": { m: minutes after midnight, len: minutes } }. The series itself is not touched.
+// Returns the record and start time as they should look on the day of `ts`.
+export function dayView(rec, ts, off) {
+  const k = ts != null && dayKey(ts, off), ov = rec.rep && rec.ov && rec.ov[k];
+  if (!ov) return { it: rec, at: ts };
+  const it = { ...rec };
+  let at = ts;
+  if (ov.m != null) { at = keyTs(k, off, Math.floor(ov.m / 60), ov.m % 60); it.allDay = false; }
+  if (ov.len) it[rec.kind === "event" ? "dur" : "est"] = ov.len;
+  return { it, at };
+}
+
 // ---------- quiet hours ----------
 // When `now` falls inside the quiet window, returns the moment it ends; otherwise 0.
 export function quietUntil(set, now) {
@@ -224,7 +237,7 @@ export function fires(rec, set, now) {
       while (g++ < 4000) {
         if (repOver(rec, occ, o)) break;
         if (!repSkipped(rec, occ, o)) {
-          const at = baseTime(occ, rec.allDay, set) - (r.off || 0) * MIN;
+          const v = dayView(rec, occ, o), at = baseTime(v.at, v.it.allDay, set) - (r.off || 0) * MIN;
           if (at > floor) { out.push({ key: rec.id + ":" + r.id, at, ch: r.ch, nag }); found++; }
         }
         if (!rolling || found >= 2) break;
